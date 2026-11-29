@@ -15,3 +15,11 @@ dev/character-style-lab/.bake/
 # quaternius/README.md — там же правило «>25 МБ веб-форма GitHub не пустит»).
 dev/character-style-lab/assets/quaternius/animations/
 dev/character-style-lab/assets/quaternius/*_Ranger.glb
+
+# Архивы, прилетевшие вложением в чат: их распаковывает tools/pack-import.js,
+# в истории им не место. Уже лежит один (GandalfHardcore …zip, 440 КБ) — он под
+# версионным контролем, поэтому правило бьёт только по новым.
+/*.zip
+/*.rar
+/*.7z
+.pack-inbox/

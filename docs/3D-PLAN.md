@@ -96,25 +96,65 @@ npm run props3d && npm run props:audit
 `J-Ponzo/gltf-universal-animation-library`, `walterpalladino/godot-quaternius-ultimate-stylized-nature`
 (только `.fbx` + 237 МБ текстур — конвейеру не годится).
 
-### Маршрут B — то, чего на GitHub нет (ваши Drive-архивы)
+### Маршрут B — ваши архивы: как перекинуть с компа
 
-В `Google Drive → New Beginning/Pack` 23 архива. Нужны с толком, но зеркал для
-них я не нашёл, поэтому варианты, по одному на пак:
+Три способа, по возрастанию возни. Любое из них заканчивается одинаково: моделéй
+попадают в `dev/character-style-lab/assets/<пак>/` сотнями килобайт, а не
+мегабайтами, и дальше их перепекает `npm run props3d`.
 
-* **распаковать и приложить к сообщению** loose `.glb`/`.gltf` (вложения
-  попадают в рабочую область) — годится для 10–20 файлов;
-* **залить loose-файлы в отдельный репозиторий на GitHub** (например
-  `new-beginning-assets`, по 20–40 МБ на пак) — я склонирую его так же, как
-  маршрут A, и сам сожму в `dev/…/assets/<пак>/`;
-* **запустить `tools/pack-import.js` у себя** и закоммитить результат — команда
-  ровно та, что в маршруте A, только `--src` указывает на распакованный архив.
+**B1. Вложением в чат (проще всего, для 1–3 паков).** Прикрепляете `.zip` к
+сообщению — он падает в корень рабочей области, я сам его распакую, отберу
+нужное и выложу архив из инбокса (`.gitignore` на `/*.zip`, `/*.rar`, `/*.7z`
+уже стоит, так что архив в историю не уедет). Так уже приехал
+`GandalfHardcore Character Asset Pack.zip`. Ограничение — размер вложения,
+поэтому первым делом киньте `Fish Pack Animated by Quaternius.zip` (1 МБ): если
+он дошёл, кидайте `Ultimate Nature Pack` (23 МБ) и дальше по списку.
+**Только zip/rar не принимается для `.rar`** — `Characters_psx.rar` и
+`Characters_Extras.rar` брать не надо, у них есть zip-побратимы
+(`Characters_psx_1.2.zip`, `Characters_Extras_01.zip`).
 
-Приоритет, если брать не всё: `Ultimate Nature Pack` (23 МБ, 178 типов —
-лес и кусты), `Textured Stylized Trees` (12 МБ), `KayKit_ResourceBits` (8.5 МБ —
-руда, хворост, бочки), `Farm Animals Animated` (7 МБ — живность),
-`Fish Pack Animated` (1 МБ — вода оживает), `Characters_psx_1.2` (61 МБ —
-PSX-текстуры = тот самый пиксельный слой из стадии 5). Не по жанру:
-Downtown City, Realistic Car, Ultimate Gun.
+**B2. Отдельный репозиторий-склад (для всего сразу).** GitHub — единственная
+сеть, открытая из песочницы, поэтому склад работает как транспорт:
+
+```
+mkdir ~/nb-assets && cd ~/nb-assets && git init -q
+unzip ~/Downloads/Ultimate\\ Nature\\ Pack\\ by\\ Quaternius.zip -d ultimate-nature
+git add -A && git commit -qm "ultimate nature" && git push https://github.com/shironaki/nb-assets.git main
+```
+
+потом `new-beginning-assets` (или как назовёте) — и я заберу оттуда только
+glTF-каталог: `git clone --depth 1 --filter=blob:none --sparse`, `sparse-checkout
+set`, `node tools/pack-import.js`. Лимит на файл в git-пуше — 100 МБ, поэтому
+архивы > 100 МБ (`Medieval Village` 161, `Downtown City` 235, `Modular
+Outfits` 294, `Universal Base Characters` 129) надо лить уже распакованными, по
+файлам. Склад после импорта можно удалить.
+
+**B3. Import у вас на машине (если хочется сразу аккуратно).** В вашем клоне
+репозитория, на ветке `arena/160d0178-new-beginning`, Node 18+ и ничего больше
+(у проекта нулевые зависимости):
+
+```
+node tools/pack-import.js --list  --src ~/Downloads/ultimate-nature      # что есть внутри
+node tools/pack-import.js --src ~/Downloads/ultimate-nature --grep tree \\
+     --size 64 --out dev/character-style-lab/assets/nature \\
+     --models all --note "Quaternius, Ultimate Nature Pack (CC0)"
+npm run props3d && npm run props:audit && npm run frame:check
+git add dev/character-style-lab/assets/nature && git commit -m "пак nature" && git push
+```
+
+`--models all` берёт всё, что нашлось рекурсивно (паки складывают моделéй в 2–4
+уровня), `--grep` режет по подстроке в имени, `--list` показывает список с
+размерами и ничего не пишет. `.glb` из пака разбирается на `.gltf + .bin +
+текстуру` — проверено: кадр, запечённый из converted-модели, побайтово равен
+кадру из исходного `.glb` (`rock` 29×22, `pine` 16×48, и цветной поток, и
+дорожка граней).
+
+**Формат-фильтр, чтобы не гонять мусор:** мне годятся `.gltf` и `.glb`. Из
+пака всегда берите каталог `glTF`/`glTF_Binaries`/`Textures`-вариант;
+`FBX`, `.blend`, `.dae`, `.ma`, `.unitypackage` конвейер не читает (в
+`walterpalladino/godot-quaternius-ultimate-stylized-nature` только `.fbx` + 237
+МБ текстур — потому он и не взят). Если в паке есть `glTF Embedded` и
+`glTF Separate` — берите `Separate`.
 
 ### Что уже проверено на этом маршруте
 
