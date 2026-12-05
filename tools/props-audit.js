@@ -45,20 +45,28 @@ function facesOf(entry) {
     return seen;
 }
 
+// Пальма, сухое дерево и цветок разрежены по построению: у пальмы между
+// вайями небо, у сухого дерева — между ветками, у цветка 7 px ширины. Для них
+// низкое покрытие — не «модель съела резка», а силуэт, поэтому флаг tiny им не
+// ставим; остальные он по-прежнему ловит.
+const SPARSE_OK = new Set(["palm", "dead_tree", "flower"]);
+
 const rows = [];
 for (const [kind, e] of Object.entries(PROP_SPRITES)) {
     const total = e.w * e.h;
+    // `oak@2` — тот же вид, что `oak`: высота/роль/окклюзия берутся у базы.
+    const base = kind.split("@")[0];
     // Альфа-канал в потоке не лежит: считаем покрытиём по индексу палитры.
     const raw = Buffer.from(e.stream, "base64");
     let lit = 0;
     for (let i = 0; i + 1 < raw.length; i += 2) if (raw[i + 1]) lit += raw[i];
-    const want = propHeight(kind, 1);
+    const want = propHeight(base, 1);
     const face = facesOf(e);
     const flags = [];
     // fit:"max" подгоняет длинную сторону, поэтому высота у такой детали может
     // быть маленькой по построению — сравнивать её с PROP_HEIGHT бессмысленно.
     const byHeight = (e.fit || "y") === "y";
-    if (lit / total < 0.25) flags.push("tiny");
+    if (lit / total < 0.25 && !SPARSE_OK.has(base)) flags.push("tiny");
     if (byHeight && want >= 8 && e.h < want * 0.55) flags.push("short");
     // «Точка, а не деталь»: порог привязан к резервной высоте пропа, иначе он
     // ругался бы на любую мелкую вещь (галька обязана быть мелкой).

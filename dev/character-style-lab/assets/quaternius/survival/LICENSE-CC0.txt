@@ -1,0 +1,5 @@
+Creative Commons CC0 1.0 Universal (Public Domain Dedication).
+
+Quaternius, Survival Pack (CC0-1.0). Зеркало: github.com/trebeljahr/quaternius-showcase, public/glb/survival_pack (LICENSES.md: CC0-1.0, quaternius.com/packs/survival.html).
+
+Полный текст: https://creativecommons.org/publicdomain/zero/1.0/legalcode

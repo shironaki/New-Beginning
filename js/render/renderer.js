@@ -20,7 +20,7 @@ import { paintTile, paintSnowGround, paintEdges, paintProp, paintFlames, paintSp
 import { drawCharacter, drawSleeping, toolAttachment } from "./character.js";
 import { paintProp3D, paintDebris3D, propSunFor, setPropSun } from "./props3d.js";
 import { HERO3D, hero3dTone } from "./hero3d.js";
-import { LightMap, LIGHT } from "./lighting.js";
+import { LightMap, LIGHT, ambientAt, moonStrength } from "./lighting.js";
 import { bakeTerrain, drawTerrainWater } from "./terrain.js";
 import { drawWetGround } from "./surface.js";
 import { itemEmoji } from "../sandbox/items.js";
@@ -652,6 +652,17 @@ export class Renderer {
         const ctx = this.ctx;
         const drawables = [];
 
+        // Rim от луны: герой и поселенцы получают ту же величину, что и земля
+        // (LightMap). Если в кадре есть огонь, направление задаёт он, а луна
+        // остаётся ровной подложкой — двух rim'ов на одном силуэте не бывает.
+        const hour = state.clock ? state.clock.minute / 60 : 12;
+        const ambient = ambientAt(hour, state.weather, !!state.underground,
+            (state.playerLight || 0) > 0);
+        const moon = moonStrength(ambient.alpha, state.weather, !!state.underground,
+            state.clock ? state.clock.day : 0);
+        const hasLocal = (this._lights || []).some((L) => cam.isVisible(L.x, L.y, 200));
+        const moonRim = hasLocal ? 0 : moon;
+
         for (const obj of [...(zone.edgeScenery || []), ...zone.objects]) {
             if (obj.removed) continue;
             if (!cam.isVisible(obj.x, obj.y, 100)) continue;
@@ -744,7 +755,7 @@ export class Renderer {
                     // Погода на герое: без этих трёх полей спрайт не знает, что
                     // ткань должна потемнеть от дождя (см. heroWeatherTint).
                     weather: state.weather, groundWet: state.groundWet,
-                    underground: !!state.underground, wet: o.wet
+                    underground: !!state.underground, wet: o.wet, moonRim
                 });
             } else {
                 setShadowOrigin(o.x, o.y);
@@ -757,7 +768,7 @@ export class Renderer {
                     runBlend: o.runBlend || 0,
                     moving: !!o.moving, look: o.look, idleTime: this.time,
                     weather: state.weather, groundWet: state.groundWet,
-                    underground: !!state.underground, wet: o.wet
+                    underground: !!state.underground, wet: o.wet, moonRim
                 });
             }
             ctx.restore();

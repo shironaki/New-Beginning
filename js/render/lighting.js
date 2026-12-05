@@ -72,6 +72,10 @@ export const LIGHT = {
         rise: 0.42,        // ambient alpha where moonlight starts to count
         phaseDays: 29,     // synodic month, for the waxing/waning cycle
         phaseFloor: 0.5,  // even a new moon leaves this much skyglow
+        // Без огня луна — единственный источник, и плоская засветка делает из
+        // ночи серую ночь. Направленный градиент оставляет сторону света:
+        // верхний левый угол светлее, дальний правый проваливается в тень.
+        directional: true,
         cloud: { clear: 1, wind: 0.95, cloudy: 0.45, fog: 0.3, snow: 0.35, rain: 0.2, storm: 0.08 }
     },
     /** Caves: a torch is still far brighter, but the eye adjusts. */
@@ -216,6 +220,27 @@ export function moonFactor(day = 0) {
     return m.phaseFloor + (1 - m.phaseFloor) * lit;
 }
 
+/**
+ * Сила лунного света в долях от `LIGHT.moon.peak`.
+ *
+ * Одна и та же величина нужна трем местам: общей засветке в LightMap,
+ * направленному rim-свету без огня и силуэту героя. Считаем её здесь, чтобы
+ * «луна ушла в облака» не могло разойтись между землёй и силуэтами.
+ *
+ * @param {number} ambientAlpha альфа ночи из `ambientAt/ambientFor`
+ * @param {string} weather
+ * @param {boolean} underground
+ * @param {number} day номер дня (фаза луны)
+ * @returns {number} 0..1
+ */
+export function moonStrength(ambientAlpha, weather = "clear", underground = false, day = 0) {
+    const m = LIGHT.moon;
+    if (underground || !(ambientAlpha > m.rise)) return 0;
+    const nightK = Math.min(1, (ambientAlpha - m.rise) / (0.86 - m.rise));
+    const cloud = m.cloud[weather] === undefined ? 1 : m.cloud[weather];
+    return nightK * cloud * moonFactor(day);
+}
+
 /* ========================= the light map ========================= */
 
 export class LightMap {
@@ -338,21 +363,28 @@ export class LightMap {
         target.globalAlpha = 1;
         target.restore();
 
-        // Moonlight: a cool, even lift so the night is dark BLUE and legible
-        // instead of a black screen with one orange hole in it.
+        // Moonlight: a cool lift so the night is dark BLUE and legible
+        // instead of a black screen with one orange hole in it. С огнём луна
+        // остаётся ровной подложкой — направление там задаёт пламя. В полной
+        // темноте она направленная: у кадра появляется сторона, и силуэты
+        // читаются за счёт разницы, а не за счёт общей засветки.
         const m = LIGHT.moon;
-        if (!underground && amb.alpha > m.rise) {
-            const nightK = Math.min(1, (amb.alpha - m.rise) / (0.86 - m.rise));
-            const cloud = m.cloud[weather] === undefined ? 1 : m.cloud[weather];
-            const a = m.peak * nightK * cloud * moonFactor(day);
-            if (a > 0.004) {
-                target.save();
-                target.globalCompositeOperation = "lighter";
-                target.globalAlpha = a;
-                target.fillStyle = `rgb(${m.hex[0]},${m.hex[1]},${m.hex[2]})`;
-                target.fillRect(0, 0, this.width, this.height);
-                target.restore();
+        const strength = moonStrength(amb.alpha, weather, underground, day);
+        const a = m.peak * strength;
+        if (a > 0.004) {
+            target.save();
+            target.globalCompositeOperation = "lighter";
+            target.globalAlpha = a;
+            let fill = null;
+            if (m.directional && this.lights.length === 0 && target.createLinearGradient) {
+                fill = target.createLinearGradient(0, 0, this.width, this.height);
+                fill.addColorStop(0, `rgb(${m.hex[0]},${m.hex[1]},${m.hex[2]})`);
+                fill.addColorStop(0.55, `rgba(${m.hex[0]},${m.hex[1]},${m.hex[2]},0.22)`);
+                fill.addColorStop(1, `rgba(${m.hex[0]},${m.hex[1]},${m.hex[2]},0)`);
             }
+            target.fillStyle = fill || `rgb(${m.hex[0]},${m.hex[1]},${m.hex[2]})`;
+            target.fillRect(0, 0, this.width, this.height);
+            target.restore();
         }
 
         // Fog is a pale veil, not extra night.

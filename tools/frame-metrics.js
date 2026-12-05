@@ -139,9 +139,14 @@ export function row(name, m, gate = false) {
 }
 
 const args = process.argv.slice(2);
+// Импорт `measure` не должен запускать всю галерею: тестам и инструментам
+// нужна чистая функция. CLI-часть — только при прямом запуске файла.
+const direct = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 const gate = args.includes("--gate");
 const filesAt = args.indexOf("--png");
-if (filesAt >= 0) {
+if (!direct) {
+    // библиотека: `measure`/`row`/`SCENES` без рендера
+} else if (filesAt >= 0) {
     for (const f of args.slice(filesAt + 1)) {
         if (f.startsWith("--")) continue;
         console.log(row(path.basename(f, ".png"), measure(f), gate));

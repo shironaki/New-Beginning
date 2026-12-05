@@ -37,7 +37,7 @@ const WET = {
     snowCap: 0.55               // шапка снега на верхних пикселях колонок
 };
 /** Эти пропы «дышат» на ветру — те же лиственные, что качает tilesart. */
-const SWAY = new Set(["pine", "spruce", "dead_tree", "ancient_oak", "bush", "hut_roof"]);
+const SWAY = new Set(["pine", "spruce", "oak", "birch", "willow", "palm", "dead_tree", "ancient_oak", "bush", "hut_roof"]);
 /** Флаги отладки; `enabled` выключается сам, если канвасов в среде нет. */
 export const PROPS3D = {
     enabled: true,
@@ -177,6 +177,24 @@ function tintPal(pal, tone) {
     return out;
 }
 
+/**
+ * Цвета цветка по варианту. В паке «Flowers» один меш с бирюзовыми лепестками
+ * (материал Cyan), а процедурная версия раздавала четыре окраски по variant.
+ * Чтобы замена не съела разнообразие, бирюзовые записи палитры переводим в
+ * нужный тон, сохраняя яркость; зелень стеблей и жёлтую сердцевину не трогаем.
+ */
+const FLOWER_PETALS = [[240, 215, 94], [224, 122, 154], [138, 168, 232], [242, 240, 234]];
+function variantPal(pal, kind, variant) {
+    if (kind !== "flower") return pal;
+    const target = FLOWER_PETALS[variant % FLOWER_PETALS.length];
+    return pal.map((c) => {
+        const [r, g, b] = c;
+        if (!(g > 90 && b > 90 && r < 90 && Math.abs(g - b) < 60)) return c;
+        const k = (0.299 * r + 0.587 * g + 0.114 * b) / 160;
+        return [Math.min(255, target[0] * k), Math.min(255, target[1] * k), Math.min(255, target[2] * k)];
+    });
+}
+
 /** Второй поток того же RLE — коды граней. null, если лист ещё старый. */
 function decodeFaces(entry) {
     if (!entry.faces) return null;
@@ -212,16 +230,23 @@ function resolveTone(opts = {}) {
         : (season === "autumn" ? "autumn" : (wet ? "wet" : "plain"));
 }
 
-/** Кадр kind×тон: decode → RGBA → офскрин-канвас. null, если среды для канваса нет. */
-function spriteFor(kind, tone) {
-    const key = `${kind}|${tone}|${SUN_KEY}`;
+/**
+ * Кадр kind×тон: decode → RGBA → офскрин-канвас. null, если среды для канваса нет.
+ * Мир раздаёт `variant` 0..2 (у цветов 0..3), а запечка кладёт отдельные модели
+ * под ключами `kind@1`, `kind@2`. Базовый ключ остаётся первым вариантом и
+ * страховкой: если для номера кадра нет, рисуем его, а не пустоту.
+ */
+function spriteFor(kind, tone, variant = 0) {
+    const wanted = variant > 0 ? `${kind}@${variant}` : kind;
+    const use = PROP_SPRITES[wanted] ? wanted : kind;
+    const key = `${use}|${tone}|v${variant}|${SUN_KEY}`;
     if (CACHE.has(key)) return CACHE.get(key);
-    const entry = PROP_SPRITES[kind];
+    const entry = PROP_SPRITES[use];
     if (!entry) return null;
     const cv = makeCanvas(entry.w, entry.h);
     if (!cv || !cv.getContext) { PROPS3D.enabled = false; PROPS3D.reason = "нет document.createElement('canvas')"; return null; }
     const ctx = cv.getContext("2d");
-    const pal = tintPal(entry.palette, tone);
+    const pal = variantPal(tintPal(entry.palette, tone), kind, variant);
     const index = decodeStream(entry);
     // Свет по коду грани: при запечённом солнце (amp=0) поправок нет и кадр
     // идёт ровно так, как запечён. Шероховатость добавляется уже по пикселям —
@@ -289,7 +314,15 @@ export function paintProp3D(ctx, obj, opts = {}) {
     if (obj.hits) { PROPS3D.stats.skipped += 1; return false; }
     const season = opts.season || "spring";
     const tone = resolveTone(opts);
-    const sprite = spriteFor(kind, tone) || spriteFor(kind, "plain");
+    // У травы variant всегда 0 (его мир не раздаёт), а тип — mint/sage/yarrow —
+    // задаёт и цвет, и силуэт. У куста `berries` важнее номера: ягодный куст
+    // обязан выглядеть ягодным, а не «как выпало». Цветку variant 0..3 нужен
+    // для четырёх окрасок (см. variantPal).
+    let variant = Math.max(0, obj.variant | 0);
+    if (kind === "herb") variant = { mint: 0, sage: 1, yarrow: 2 }[obj.herbType] ?? 0;
+    if (kind === "bush") variant = obj.berries ? 2 : variant % 2;
+    if (kind === "flower") variant %= FLOWER_PETALS.length;
+    const sprite = spriteFor(kind, tone, variant) || spriteFor(kind, "plain", variant);
     if (!sprite) return false;
 
     const size = obj.size || 1;

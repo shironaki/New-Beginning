@@ -12,7 +12,7 @@
 | # | что | состояние | чем проверяется |
 |---|---|---|---|
 | 0 | Герой: живой THREE-рендер скиннутого меша поверх запечённого листа | **работает** (`js/render/hero3d-live.js`) | `npm run hero:live` (якорь кисти ≤ 1 px), `npm run hero:frame` (силуэт против листа) |
-| 1 | Пропы: меши из glTF-паков, запечённые в кадровые спрайты | **работает** (`tools/prop-bake.js` → `js/render/propsprites.js`) | `npm run props:audit` (21 вид), `npm run play 80` |
+| 1 | Пропы: меши из glTF-паков, запечённые в кадровые спрайты | **работает** (`tools/prop-bake.js` → `js/render/propsprites.js`) | `npm run props:audit` (30 видов, 60 записей), `npm run play 80` |
 | 2 | Земля: проективный рельеф + нарисованный тон (ступени, дизер, пятна материала) | **сделано в блоке 80.1** (`js/render/terrain.js`) | `npm run frame:check`, тест «земля в печёном рельефе нарисована» |
 | 3 | Свет: общий контракт «солнце → пропы → живой герой» + откат на лист по диагнозу | **работает** (`propSunFor` / `setPropSun` / `liveSun`; `hero3d.js` падает на лист при `bad-mesh`, `empty-frame`, `context-lost`) | `npm run frame:check`, тест «отказ живого слоя = лист» |
 | 4 | Живой рендер ближнего кольца пропов (те же меши, что у кадра) | **следующий блок** | план ниже, п.4 |
@@ -93,12 +93,14 @@ npm run props3d && npm run props:audit
 Известные зеркала, которые уже пригодны: `KayKit-Game-Assets/*` (10 паков,
 включая Character Pack «Adventures» с 5 ригнутыми мешами и 27 glTF-предметами),
 `J-Ponzo/gltf-medieval-village-megakit` (откуда лежит `village`),
-`J-Ponzo/gltf-universal-animation-library`, `walterpalladino/godot-quaternius-ultimate-stylized-nature`
+`J-Ponzo/gltf-universal-animation-library`, `trebeljahr/quaternius-showcase`
+(витрина Quaternius с `.glb`; оттуда взяты `nature` и `survival`, лицензии паков
+подтверждены его `LICENSES.md`), `walterpalladino/godot-quaternius-ultimate-stylized-nature`
 (только `.fbx` + 237 МБ текстур — конвейеру не годится).
 
 ### Маршрут B — ваши архивы: как перекинуть с компа
 
-Три способа, по возрастанию возни. Любое из них заканчивается одинаково: моделéй
+Три способа, по возрастанию возни. Любое из них заканчивается одинаково: моделей
 попадают в `dev/character-style-lab/assets/<пак>/` сотнями килобайт, а не
 мегабайтами, и дальше их перепекает `npm run props3d`.
 
@@ -142,7 +144,7 @@ npm run props3d && npm run props:audit && npm run frame:check
 git add dev/character-style-lab/assets/nature && git commit -m "пак nature" && git push
 ```
 
-`--models all` берёт всё, что нашлось рекурсивно (паки складывают моделéй в 2–4
+`--models all` берёт всё, что нашлось рекурсивно (паки складывают моделей в 2–4
 уровня), `--grep` режет по подстроке в имени, `--list` показывает список с
 размерами и ничего не пишет. `.glb` из пака разбирается на `.gltf + .bin +
 текстуру` — проверено: кадр, запечённый из converted-модели, побайтово равен
@@ -163,8 +165,25 @@ KayKit «Medieval Hexagon» пришёл, запёкся и … **не подо�
 сверху на hex-тайл, и на 40-пиксельной фигуре его «палатка» — навес на четырёх
 ножках, а камень — светлая плита. Польза от попытки реальна: атласный пак
 показал, что пекарня трактует координату V «по-юнити» и на любых других
-атласах покрасит моделé цветами соседних плиток. Это починено (см. блок 80.3
+атласах покрасит модели цветами соседних плиток. Это починено (см. блок 80.3
 в `docs/CHANGELOG.md`).
+
+Quaternius «Ultimate Nature» + «Survival» пришли с того же маршрута A и **подошли**
+(`quaternius/nature/README.md`, `quaternius/survival/README.md`): 38 моделей
+природы и два пропа выжили. В игре теперь 30 видов, 60 записей с вариантами;
+`props:audit` зелёный (60/60), `propsprites.js` — 72 КБ. Герой не перепекался:
+изменение V живёт в пекарне пропов, `heroframes.js` остаётся прежним.
+
+Честные хвосты по видам: `stump` и `burnt_tree` остаются процедурными;
+`TreeStump`/`WoodLog` из пака для 40-пиксельной ноги читаются как гриб и
+камень, поэтому `log`/`firewood` пока берутся из Kenney, а не из «Nature».
+Архив `GandalfHardcore Character Asset Pack.zip` (440 КБ) проверен: это 2D
+paper-doll слои одежды/волос/кожи для редактора персонажа, ни одной glTF-модели
+в нём нет — для запечки пропов и героя он не нужен, архив остаётся под игнором.
+
+Ночной хвост закрыт отдельно: `frame:check 07-night-dark` теперь зелёный —
+направленная луна (`moonStrength`) плюс двухпиксельный rim на листе героя,
+Δгерой 14.6 при пороге 14 (см. блок 80.4 в `docs/CHANGELOG.md`).
 
 ## Облако и внешние ассеты
 

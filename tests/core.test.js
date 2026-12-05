@@ -12,7 +12,7 @@ import { SUN, SHADOW, setSun, castShadow, setFireLights, setShadowOrigin, propHe
          coastDepthAt, coastReach } from "../js/render/tilesart.js";
 import { Renderer, OCCLUDE, CLOUDS, MIRROR, WATER } from "../js/render/renderer.js";
 import { READ, PALETTE, BODY } from "../js/render/charspec.js";
-import { moonFactor } from "../js/render/lighting.js";
+import { moonFactor, moonStrength } from "../js/render/lighting.js";
 import { Particles, FX, MATERIAL, materialOf } from "../js/render/particles.js";
 import { RNG, hashSeed, mixSeeds, valueNoise2D, fbm2D } from "../js/core/rng.js";
 import { EventBus } from "../js/core/events.js";
@@ -420,6 +420,13 @@ test("night is dark blue and legible, never a black screen", () => {
     assert.gte(Math.min(...phases), LIGHT.moon.phaseFloor - 1e-9, "a new moon still glows");
     assert.near(Math.max(...phases), 1, 0.01, "a full moon reaches full strength");
     assert.lt(LIGHT.moon.cloud.storm, LIGHT.moon.cloud.clear, "clouds eat the moon");
+    // Одна сила луны на землю, rim героя и направленный свет: ночью она есть,
+    // днём/под землёй её нет, в грозу она почти съедена.
+    assert.gt(moonStrength(night.alpha, "clear", false, 15), 0.5, "full moon lights the night");
+    assert.near(moonStrength(noon.alpha, "clear", false, 15), 0, 0.001, "no moon at noon");
+    assert.near(moonStrength(night.alpha, "clear", true, 15), 0, 0.001, "no moon underground");
+    assert.lt(moonStrength(night.alpha, "storm", false, 15),
+        moonStrength(night.alpha, "clear", false, 15) * 0.2, "storm eats the rim too");
     // Fires light a circle, they do not fog the valley.
     assert.lt(LIGHT.presets.campfire.r, 130);
     assert.lt(LIGHT.presets.torch.r, LIGHT.presets.campfire.r);

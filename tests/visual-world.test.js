@@ -517,7 +517,10 @@ test("запеченный кадр пропа рисуется, а побиты
     for (let i = 3; i < cv.data.length; i += 4) if (cv.data[i] > 0) lit += 1;
     assert.ok(lit > 300, `на кадре должны быть пиксели дерева, а их ${lit}`);
     assert.eq(PROPS3D.stats.drawn, n0 + 1, "счетчик отрисовок должен идти");
-    assert.ok(!paintProp3D(ctx, { kind: "tent", tx: 1, ty: 1 }), "для «tent» кадра нет — рисует tilesart");
+    assert.ok(paintProp3D(ctx, { kind: "tent", tx: 1, ty: 1 }),
+        "палатка теперь запечена из Survival Pack — её рисует 3D-слой");
+    assert.ok(!paintProp3D(ctx, { kind: "no_such_prop", tx: 1, ty: 1 }),
+        "у незнакомого вида кадра нет — его рисуют кривые");
     assert.ok(!paintProp3D(ctx, { kind: "pine", tx: 1, ty: 1, hits: 1 }), "побитый проп остаётся процедурным");
     assert.eq(prop3dStatus().kinds, Object.keys(PROP_SPRITES).length, "статус обязан врать, если лист не тот");
 });
@@ -957,8 +960,29 @@ test("остатки в разобранном ящике выглядят пр�
     }
 });
 
+test("вариант пропа — это другая запечённая модель, а не другой оттенок", () => {
+    // Мир раздаёт variant 0..2 на деревья и камни. Если рантайм его не читает,
+    // все три кадра одинаковые — и пак с пятью вариантами модели не нужен.
+    const cvA = new ShimCanvas(140, 110), cvB = new ShimCanvas(140, 110);
+    const ctxA = cvA.getContext("2d"), ctxB = cvB.getContext("2d");
+    ctxA.translate(70, 96); ctxB.translate(70, 96);
+    assert.ok(paintProp3D(ctxA, { kind: "oak", variant: 0, tx: 5, ty: 9, size: 1 }, { season: "spring" }));
+    assert.ok(paintProp3D(ctxB, { kind: "oak", variant: 1, tx: 5, ty: 9, size: 1 }, { season: "spring" }));
+    let diff = 0;
+    for (let i = 0; i < cvA.data.length; i += 4) if (cvA.data[i] !== cvB.data[i] || cvA.data[i + 3] !== cvB.data[i + 3]) diff += 1;
+    assert.gt(diff, 100, `variant 0 и 1 обязаны давать разные кадры (различается ${diff} байт)`);
+    // Незнакомый номер варианта — не пустота и не исключение, а базовый кадр.
+    const cvC = new ShimCanvas(140, 110), ctxC = cvC.getContext("2d");
+    ctxC.translate(70, 96);
+    assert.ok(paintProp3D(ctxC, { kind: "oak", variant: 99, tx: 5, ty: 9, size: 1 }, { season: "spring" }),
+        "вариант без своего кадра падает на базовый");
+    let same = 0;
+    for (let i = 0; i < cvA.data.length; i += 4) if (cvA.data[i] === cvC.data[i] && cvA.data[i + 3] === cvC.data[i + 3]) same += 1;
+    assert.gt(same, (cvA.data.length / 4) * 0.95, "базовый кадр обязан совпасть с variant 99");
+});
+
 test("размер кадра = propHeight: сетка коллизий и силуэт не разъезжаются", () => {
-    for (const kind of ["pine", "spruce", "rock", "ore_rock", "hut_wall", "hut_roof", "ruin_wall", "burnt_stump", "chimney", "fence", "crate", "wagon"]) {
+    for (const kind of ["pine", "spruce", "oak", "birch", "willow", "palm", "rock", "ore_rock", "hut_wall", "hut_roof", "ruin_wall", "burnt_stump", "chimney", "fence", "crate", "wagon"]) {
         const e = PROP_SPRITES[kind];
         assert.ok(e, `в листе нет кадра «${kind}»`);
         // Подгонка по вертикали («y», «max») резервирует ровно ту высоту, что и

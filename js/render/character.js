@@ -443,8 +443,13 @@ function paintCharacter(ctx, p) {
         // Тонировка погоды считается ДО спрайта: патч кулака рисуется внутри
         // paintItem, и он обязан видеть тот же слой, что и тело.
         const tint = heroWeatherTint(p);
-        const sheet = tint ? tintedSheet(sprite.canvas, tint, sprite.pixels, sprite.wet) : sprite.canvas;
-        const fit = fitSheet(ctx, sheet, sprite.w, sprite.h);
+        const toned = tint ? tintedSheet(sprite.canvas, tint, sprite.pixels, sprite.wet) : sprite.canvas;
+        // Живой WebGL-кадр приходит новым содержимым в том же канвасе без
+        // `__rev`: кэш rim'а для него был бы ложным. Ему свет уже ставит
+        // `hero3dTone`/`liveSun`; rim — для запечённых листов.
+        const rimmed = (!sprite.live && p.moonRim > 0.002)
+            ? moonRimSheet(toned, p.moonRim) : toned;
+        const fit = fitSheet(ctx, rimmed, sprite.w, sprite.h);
         for (const hand of ["right", "left"]) if (behind[hand]) paintItem(hand, true);
         ctx.imageSmoothingEnabled = false;         // спрайт 1:1, интерполяция тут = каша
         ctx.drawImage(fit.canvas, sprite.x, sprite.y, fit.w, fit.h);
@@ -661,6 +666,80 @@ export function heroWeatherTint(p) {
     // показывает, а при k=1 (стоял в воде) 0.40 уже заливает героя синевой.
     // Поэтому база + надбавка: лёгкая мокрая ткань видна сразу, но потолок тот же.
     return { k, a: cold ? WET.snowA + WET.snowRamp * k : WET.rainA * (0.55 + 0.45 * k), rgb: cold ? WET.snow : WET.wet };
+}
+
+/* --------------------- лунный rim на силуэте --------------------- */
+
+/**
+ * Ночью без огня лист и так проваливается в тёмный силуэт, а плоская лунная
+ * засветка поднимает и героя, и землю одинаково — читаемость не растёт.
+ * Поэтому на герое остаётся холодный контур со стороны луны (верхний левый
+ * угол), а корпус чуть приглушается. Это не вторая «обводка ради обводки»:
+ * край берётся из альфы самого кадра, поэтому на плаще и волосах он повторяет
+ * настоящий силуэт.
+ *
+ * Сила приходит из `moonStrength` через `p.moonRim` (0..1), поэтому облака,
+ * фаза и погода здесь уже учтены. Двойка — художественный коэффициент: при
+ * `p.moonRim = 1` лунный край попадает в тон `LIGHT.moon.hex`, а корпус
+ * остаётся тёмным.
+ */
+const MOON_RIM_GAIN = 2;
+const MOON_RIM_SHADE = 0.32;
+const MOON_RIM_CACHE = new Map();
+let rimSeq = 0;
+
+function moonRimSheet(source, strength) {
+    if (!source || !source.width || !(strength > 0.002)) return source;
+    if (typeof document === "undefined" || !document.createElement) return source;
+    const amount = strength * MOON_RIM_GAIN;
+    // Квант 1/32: пересчёт кадра не нужен на каждый тик часов, но нужен при
+    // смене погоды/фазы. `__rev` отличает кадр погоды и живой кадр.
+    const q = Math.round(amount * 32);
+    const rev = source.__rev || 0;
+    const id = source.__rimId || (source.__rimId = ++rimSeq);
+    const key = `${id}:${rev}:${q}`;
+    const cached = MOON_RIM_CACHE.get(key);
+    if (cached) return cached;
+
+    const rim = document.createElement("canvas");
+    rim.width = source.width; rim.height = source.height;
+    const c = rim.getContext("2d");
+    if (!c || !c.getImageData) return source;
+    c.clearRect(0, 0, rim.width, rim.height);
+    c.drawImage(source, 0, 0);
+    const img = c.getImageData(0, 0, rim.width, rim.height);
+    const d = img.data, W = rim.width, H = rim.height;
+    const src = new Uint8ClampedArray(d);
+    const bodyShade = Math.max(0, 1 - amount * MOON_RIM_SHADE);
+    const rimK = Math.min(1, amount);
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const o = (y * W + x) * 4, a = src[o + 3];
+            if (a < 16) continue;
+            // Корпус темнее земли: контур работает именно как rim, а не как
+            // подсвеченная изнутри фигура. Альфу не трогаем.
+            d[o] = src[o] * bodyShade;
+            d[o + 1] = src[o + 1] * bodyShade;
+            d[o + 2] = src[o + 2] * bodyShade;
+            const up = y > 0 ? src[o - W * 4 + 3] : 0;
+            const left = x > 0 ? src[o - 4 + 3] : 0;
+            const diag = (x > 0 && y > 0) ? src[o - W * 4 - 4 + 3] : 0;
+            const up2 = y > 1 ? src[o - W * 8 + 3] : 0;
+            const left2 = x > 1 ? src[o - 8 + 3] : 0;
+            const edge1 = (Math.max(0, a - up) + Math.max(0, a - left) + Math.max(0, a - diag)) / (a * 1.6);
+            const edge2 = (Math.max(0, a - up2) + Math.max(0, a - left2)) / (a * 2.4);
+            const edge = Math.min(1, Math.max(edge1, edge2 * 0.55));
+            if (edge <= 0.02) continue;
+            const k = rimK * edge;
+            d[o] = Math.min(255, d[o] + (150 - d[o]) * k);
+            d[o + 1] = Math.min(255, d[o + 1] + (176 - d[o + 1]) * k);
+            d[o + 2] = Math.min(255, d[o + 2] + (226 - d[o + 2]) * k);
+        }
+    }
+    c.putImageData(img, 0, 0);
+    if (MOON_RIM_CACHE.size > 48) MOON_RIM_CACHE.clear();
+    MOON_RIM_CACHE.set(key, rim);
+    return rim;
 }
 
 let tintSheet = null;

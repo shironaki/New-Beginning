@@ -6,25 +6,22 @@
  *   node tools/prop-bake.js --emit /tmp/x.js --ppu 4.8    # путь и плотность пикселя
  *   node tools/prop-bake.js --sheet --yaw 1.57      # повернуть камеру (другой ракурс)
  *
- * Откуда модели: dev/character-style-lab/assets/kenney — Kenney «Nature Kit» через
- * Dallolz/moorfall-assets (LICENSE-CC0.txt рядом, CC0 1.0). Файлы лежат в репозитории,
- * чтобы проп можно было перепечь, а не перерисовать на глаз: 250 КБ на весь набор.
- *
- * Зачем это нужно: мир нарисован процедурно (js/render/tilesart.js, 3500 строк
- * кривых), и у каждого пропа свой силуэт, который никто не рисовал в 3D. Пока
- * герой — запечённый риг, деревья и камни выглядят чужеродно: у них другой свет,
- * другой вес и нет оснований, по которым они стоят на склоне. Пайплайн тот же,
- * что у героя: растеризатор (tools/raster3d.js) → фиксированная сетка → квантизация
- * в 16 цветов → RLE. Свет берётся из того же DEFAULT_LIGHT, что и у героя, так что
- * проп и персонаж затенены одной и той же лампой.
+ * Откуда модели: CC0-паки, лежащие в dev/character-style-lab/assets:
+ *   • kenney — Kenney «Nature Kit» (LICENSE-CC0.txt рядом);
+ *   • village — Quaternius «Medieval Village MegaKit» (glTF-детали домов);
+ *   • nature — Quaternius «Ultimate Nature Pack» (деревья/камни/трава);
+ *   • survival — Quaternius «Survival Pack» (палатка, кострище);
+ *   • kaykit — KayKit «Medieval Hexagon» (оставлен как материал теста, см. README).
+ * Всё это 250 КБ–2.5 МБ на набор, и перепечь проп можно, а не перерисовать на
+ * глаз. Пайплайн тот же, что у героя: растеризатор (tools/raster3d.js) →
+ * фиксированная сетка → квантизация в 10 цветов → RLE. Свет — DEFAULT_LIGHT
+ * растеризатора, так что проп и персонаж затенены одной лампой.
  *
  * Что здесь СОЗНАТЕЛЬНО не сделано:
- *   • пока нет 4 ракурсов на проп — в игре пропы billboarding'ом (см. paintProp),
- *     лист показывает один; ракурсы включаются `--dirs` и дают ×4 к объёму;
- *   • состояние «обрубили» (hits) — это отдельный меш (пень от дерева), его в
- *     таблице ещё нет: для него нужны model_felled/model_stump-пары из пака;
- *   • зима/снег и ветер не пекутся: их красит рантайм (оттенок + наклон), как и
- *     у героя — иначе каждый сезон означал бы перепечку всего мира.
+ *   • 4 ракурса на проп — в игре пропы билбордингом (см. paintProp), лист
+ *     показывает один; ракурсы включаются `--dirs` и дают ×4 к объёму;
+ *   • состояние «обрубили» (hits): для него нужны пары model_felled/model_stump;
+ *   • зима/снег и ветер не пекутся: их красит рантайм (оттенок + наклон).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -47,14 +44,14 @@ const num = (name, dflt) => {
 };
 /** Каталог пака; PACKS объявлен ниже, поэтому резолвим лениво. */
 const packOf = (name) => PACKS[name] || PACKS.kenney;
-/** Подпись паков в шапке сгенерированного файла: путь + то, что меняло вид. */
+/** Подпись паков в шапке сгенерированного файла: путь + что меняло вид. */
 const packSourceNotes = () => Object.fromEntries(Object.entries(PACKS).map(([k, v]) =>
-    [k, v.uvFlip ? `${v.dir} · V перевёрнут (Unity-экспорт)` : v.dir]));
+    [k, [v.dir, v.uvFlip ? "V перевёрнут (Unity-экспорт)" : null, v.note || null]
+        .filter(Boolean).join(" · ")]));
 const packDir = (name) => path.resolve(packOf(name).dir);
 /**
  * Переворот текстуры по V — см. `flipTextureY` (png-decode) и `PACKS.uvFlip`.
- * Кэшируется по файлу: у пака одна текстура на много моделéй, и переворачивать
- * её для каждой было бы 20 копий.
+ * Кэшируется по файлу: у пака одна текстура на много моделéй.
  */
 const flipCache = new Map();
 const flipV = (tex, key) => {
@@ -71,122 +68,139 @@ const COLORS = num("colors", 15);
 const OUT = String(flag("sheet", null) === null ? ".artifacts/prop-bake.png" : (flag("out") || ".artifacts/prop-bake.png"));
 
 /**
- * kind пропа → модель, пак и размер. Высоты взяты не с потолка: `propHeight(kind, 1)`
- * в tilesart уже задаёт, насколько пропа быть, и печём ровно под него — иначе проп
- * встанет в другую сетку коллизий и «утонет» в земле.
- *
- * Поля записи: `file` — модель, `pack` — откуда брать (см. PACKS), `px` — размер в
- * пикселях экрана (по умолчанию propHeight), `fit` — по какой оси подгонять:
- * `y` (дерево: рост = Y) или `max` (бревно, ящик, крыша: длинная ось лежит на земле,
- * и подгонка по Y раздула бы её вдесятеро).
- */
-/**
  * Паки. `uvFlip` — про способ, каким экспорт хранил V-координату:
- *   • KayKit (и вообще честный glTF) — v = 0 это ВЕРХ изображения, флип не нужен;
+ *   • честный glTF (и KayKit) — v = 0 это ВЕРХ изображения, флип не нужен;
  *   • Quaternius «Medieval Village MegaKit» пришёл из Unity-пакета, где V растёт
  *     снизу вверх, поэтому ему нужен переворот — иначе кладка стены берёт цвета
- *     с кирпичей крыши, а серый камень руины становится тёмно-бурым (сравнение
- *     побайтовое: без флипа палитра `ruin_wall` [979697 71737a] → [673506 733b0b]).
+ *     с кирпичей крыши (без флипа `ruin_wall` [979697 71737a] → [673506 733b0b]);
  *   • у Kenney текстур нет вовсе (материал = фактор), ему всё равно.
  * `tools/raster3d.js` сэмплирует по спецификации (без флипа), поэтому флип
- * делается здесь — переворотом строки纹理 один раз на паке, а не веткой в
- * растеризаторе, где он снова стал бы «нормой по умолчанию».
+ * делается здесь — переворотом текстуры один раз на пак.
+ *
+ * `sourceColors` — пак красит моделéй материалом, а не текстурой: его
+ * baseColorFactor берём как есть (с переводом linear → sRGB), а не подменяем
+ * тинтом Kenney. У Quaternius имена материалов говорящие (Green, Wood, White),
+ * и тащить их через regex `/leaf|grass/` значило бы красить зелень в чужой цвет.
  */
 const PACKS = {
     kenney: { dir: "dev/character-style-lab/assets/kenney" },
     village: { dir: "dev/character-style-lab/assets/quaternius/village", uvFlip: true },
-    kaykit: { dir: "dev/character-style-lab/assets/kaykit" }
+    kaykit: { dir: "dev/character-style-lab/assets/kaykit" },
+    nature: {
+        dir: "dev/character-style-lab/assets/quaternius/nature",
+        sourceColors: true,
+        note: "Quaternius Ultimate Nature Pack (CC0-1.0), зеркало trebeljahr/quaternius-showcase"
+    },
+    survival: {
+        dir: "dev/character-style-lab/assets/quaternius/survival",
+        sourceColors: true,
+        note: "Quaternius Survival Pack (CC0-1.0), зеркало trebeljahr/quaternius-showcase"
+    }
 };
+/**
+ * kind пропа → модель, пак и размер. Высоты — из `propHeight(kind, 1)` в
+ * tilesart: печём ровно под зарезервированное место, иначе проп встанет в
+ * другую сетку коллизий. Поля: `file`/`models` — модель(и), `pack`, `px` —
+ * размер в пикселях (по умолчанию propHeight), `fit` — ось подгонки:
+ * `y` (дерево), `max` (длинная ось лежит на земле: бревно, крыша), `x`
+ * (ширина следа: стена, забор, телега); `lit` — развернуть грани к камере;
+ * `orient: "depth"|"side"` — поставить длинную ось вдоль взгляда/экрана.
+ *
+ * `models` — три моделéи на вид: мир раздаёт `variant` 0..2 (деревьям/камням),
+ * и запечка кладёт базу + `@1`, `@2`. База остаётся первым вариантом.
+ */
 const PROP_MODEL = {
-    rock: "rock_largeA.glb",
-    ore_rock: "rock_tallB.glb",
-    // У плоских деталей px — это ШИРИНА кадра (fit: "max"), а не высота: без
-  // явного числа осыпь пеклась в 2×4 пикселя одного тона и исчезала на земле
-  // (ревизию показывает `node tools/props-audit.js`).
-    scree: { file: "stone_tallD.glb", fit: "max", px: 15, lit: true },
-    beach_pebbles: { file: "stone_tallB.glb", fit: "max", px: 9, lit: true },
+    rock: { pack: "nature", models: ["Rock_3.gltf", "Rock_5.gltf", "Rock_1.gltf"] },
+    ore_rock: { pack: "nature", models: ["Rock_4.gltf", "Rock_6.gltf", "Rock_2.gltf"] },
+    bush: { pack: "nature", models: ["Bush_1.gltf", "Bush_2.gltf", "BushBerries_1.gltf"] },
+    pine: { pack: "nature", models: ["PineTree_1.gltf", "PineTree_3.gltf", "PineTree_5.gltf"] },
+    spruce: { pack: "nature", models: ["PineTree_2.gltf", "PineTree_4.gltf", "PineTree_1.gltf"] },
+    oak: { pack: "nature", models: ["CommonTree_1.gltf", "CommonTree_3.gltf", "CommonTree_5.gltf"] },
+    birch: { pack: "nature", models: ["BirchTree_1.gltf", "BirchTree_3.gltf", "BirchTree_5.gltf"] },
+    willow: { pack: "nature", models: ["Willow_1.gltf", "Willow_2.gltf", "Willow_3.gltf"] },
+    palm: { pack: "nature", models: ["PalmTree_2.gltf", "PalmTree_3.gltf", "PalmTree_4.gltf"] },
+    dead_tree: { pack: "nature", models: ["CommonTree_Dead_1.gltf", "CommonTree_Dead_2.gltf", "CommonTree_Dead_3.gltf"] },
+    ancient_oak: { pack: "nature", models: ["CommonTree_2.gltf", "CommonTree_4.gltf", "CommonTree_5.gltf"] },
+    // Палатка с входом (KayKit-hex-шатёр для этой роли не годился — см. README
+    // пака kaykit). `orient: "depth"` ставит длинную ось вдоль взгляда: виден
+    // фасад, а не 72-пиксельная простыня поперёк кадра.
+    tent: { pack: "survival", file: "Tent.gltf", fit: "y", px: 30, orient: "depth" },
+    // Брёвна из Survival Pack; языки пламени и свет остаются у рантайма
+    // (paintFlames/LightMap) — иначе печёный огонь горел бы и днём.
+    campfire: { pack: "survival", file: "Bonfire.gltf", fit: "y", px: 6 },
+    // Мелочь: габариты повторяют процедурные (трава ~18 px, лекарство ~16,
+    // цветок ~14) — проп встаёт туда же, где его уже ждёт сетка.
+    grass_tuft: { pack: "nature", models: ["Grass.gltf", "Grass_2.gltf", "Grass_Short.gltf"], fit: "y", px: 18 },
+    herb: { pack: "nature", models: ["Plant_1.gltf", "Plant_4.gltf", "Plant_5.gltf"], fit: "y", px: 16 },
+    flower: { pack: "nature", file: "Flowers.gltf", fit: "y", px: 14 },
+    // У плоских деталей px — ШИРИНА кадра (fit:"max"), а не высота: без явного
+    // числа осыпь пеклась в 2×4 пикселя одного тона и исчезала на земле.
+    scree: { pack: "nature", models: ["Rock_3.gltf", "Rock_5.gltf", "Rock_1.gltf"], fit: "max", px: 15, lit: true },
+    beach_pebbles: { pack: "nature", models: ["Rock_2.gltf", "Rock_4.gltf", "Rock_6.gltf"], fit: "max", px: 10, lit: true },
     log: { file: "log.glb", fit: "max", px: 16, lit: true },
     driftwood: { file: "log_large.glb", fit: "max", px: 20, lit: true },
     firewood: { file: "log.glb", fit: "max", px: 12, lit: true },
-    // Пень: брали низкий stump_old — на кадре он читался как блин, и владелец
-    // прав был: «вообще не похож на пень». Высокая версия + подгонка по Y даёт
-    // обрубок, а не площадку; тёмная обугленная кора — из общей рамки контраста.
-    // Пень: брали низкий stump_old — на кадре он читался как блин, и владелец
-    // прав: «вообще не похож на пень». Высокая версия + подгонка по длинной оси
-    // дают обрубок 16 px в поперечнике; по Y пень сжимался в щепку (7 px).
+    // Высокая версия пня + подгонка по длинной оси дают обрубок 16 px в
+    // поперечнике; по Y пень сжимался в щепку (7 px).
     burnt_stump: { file: "stump_oldTall.glb", fit: "max", px: 16, lit: true },
-    bush: "plant_bushDetailed.glb",
     mushroom_patch: { file: "mushroom_redGroup.glb", fit: "max", px: 12, lit: true },
-    pine: "tree_pineTallA.glb",
-    spruce: "tree_pineTallB.glb",
-    dead_tree: "tree_thin_dark.glb",
-    ancient_oak: "tree_simple_dark.glb",
     /* Деревня: Quaternius «Medieval Village MegaKit» (CC0), glTF-модули.
-       Это НЕ «дом целиком» — это детали конструктора, из которых дом собирается
-       на сетке: стена + крыша + труба дают reading, которого у процедурного
-       «треугольника с полосками» нет никогда. */
-    // Стена — это стена, а не навес. Раньше обе детали брались из
-    // Overhang_Plaster_Long, и в кадре получалась «полка на ножках»: игрок
-    // читал это как предмет, висящий в воздухе. Wall_Plaster_Straight — глухая
-    // панель от пола до потолка, её высота и есть то, на что садится крыша.
-    // Кадр стены обязан быть ВЫШЕ тайла, иначе «дом» выглядит ящиком, а крыше
-    // не на что опираться. 70 px — то же число, что в PROP_HEIGHT и в lift крыши.
-    // Одиночная панель Wall_Plaster_Straight на тайле looked обелиском: у неё
-    // аспект 1:2.7. Long-версия (модуль на два тайла) даёт ширину порядка тайла,
-    // и «стена + крыша» начинают читаться как сарай, а не как щит на палке.
+       Это детали конструктора, из которых дом собирается на сетке: стена +
+       крыша + труба дают reading, которого у процедурного «треугольника с
+       полосками» нет никогда. */
+    // Long-версия (модуль на два тайла) даёт ширину порядка тайла, и «стена +
+    // крыша» читаются как сарай, а не как щит на палке.
     hut_wall: { file: "Wall_Plaster_Straight_L.gltf", pack: "village", fit: "x", px: 44 },
-    // Обломок стены в руинах — неровный кирпич: у пака есть деталь, которая
-    // выглядит разваленой, значит не надо врать масштабом.
-    // Обломок = неровный кирпич (у модуля рваный верх — это и есть «развалено»,
-    // врать масштабом не надо). Wall_BottomCover пробовали: это дощатая опалубка
-    // 20×6, на тайле она читается доской, а не остатком стены. По высоте режем
-    // до 24 px: цоколь тонет в контактной тени, сверху остаётся рваная кладка.
-    // Две попытки уже были: длинный кирпич (56×34) расползался по кадру в
-    // «бордюр», а Wall_BottomCover — дощатая опалубка 20×6. Осталась нижняя
-    // часть стены с проёмом: у неё аспект близок к 1, и обломок читается
-    // остатком комнаты, а не дорогой.
+    // Обломок = нижняя часть стены с проёмом: аспект близок к 1, и обломок
+    // читается остатком комнаты, а не дорогой.
     ruin_wall: { file: "Wall_BottomCover.gltf", pack: "village", fit: "x", px: 44 },
-    // Крыша садится НА стену, поэтому её cap меньше высоты стены (70): иначе
-    // кадр залезает за карниз и снова читается как навес в воздухе.
-    // 6x6 из пака — это крыща сарая на шесть тайлов: на одном тайле она
-    // выглядела красным зонтом. Roof_RoundTiles_2x1 ровно по размеру хижины.
+    // Крыша садится НА стену: её cap меньше высоты стены (50), иначе кадр
+    // залезает за карниз и снова читается как навес в воздухе.
     hut_roof: { file: "Roof_RoundTile_2x1.gltf", pack: "village", fit: "max", px: 52 },
     chimney: { file: "Prop_Chimney.gltf", pack: "village", fit: "y", px: 30 },
-    // Забор — тот же случай: секция обязана дотягиваться до соседа, иначе
-    // «плетень» превращается в гребёнку колышков.
+    // Секция обязана дотягиваться до соседа, иначе «плетень» — гребёнка колышков.
     fence: { file: "Prop_WoodenFence_Single.gltf", pack: "village", fit: "x", px: 40 },
     crate: { file: "Prop_Crate.gltf", pack: "village", fit: "max", px: 16 },
-    /* KayKit «Medieval Hexagon Pack» (CC0) ПРОБОВАЛИ и не взяли. Пак пришёл
-       GitHub-зеркалом KayKit-Game-Assets/KayKit-Medieval-Hexagon-Pack-1.0
-       (`tools/pack-import.js`, 15 моделéй + атлас 1024² → 512², 256 КБ), но на
-       листах `--sheet` каждая замена выглядела хуже прежней: «палатка» пака —
-       навес на четырёх ножках (открытый шатёр, в него нельзя «зайти», а
-       история старта на неё и ссылается), сосна — бледный конус вместо
-       ярусной хвои, камень — плоская бетонная плита, куст — горстка света.
-       Причина системная: набор рассчитан на hex-tile вид сверху, где проп =
-       плитка, а не на 40-пиксельную фигурку в изометрии. Каталог остаётся в
-       dev/ как тестовый материал атласной запекки (тест «пекарня читает V по
-       glTF») и как источник деталей для БУДУЩИХ видов (лестница, кадка,
-       бочка, флагшток) — но свой новый вид пропа требует и процедурного
-       кейса в tilesart, иначе при выключенном 3D-слое он будет невидим. */
+    /* KayKit «Medieval Hexagon Pack» (CC0) ПРОБОВАЛИ и не взяли: набор
+       рассчитан на hex-tile вид сверху, и на 40-пиксельной фигурке палатка —
+       навес на четырёх ножках, сосна — бледный конус, камень — плита. Каталог
+       остаётся в dev/ как материал теста атласной запекки и склад деталей. */
     // Телега стоит РЯДОМ (ящик, кострище, стена), значит размерить её надо по
-  // ширине следа, как стену и забор: «max» даёт 37×23, и телега оказывается
-  // МЕНЬШЕ ящика — ровно та претензия, что была к забору до fit:"x".
+    // ширине следа: «max» даёт 37×23, и телега оказывается МЕНЬШЕ ящика.
     wagon: { file: "Prop_Wagon.gltf", pack: "village", fit: "x", px: 48 }
+};
+/** База вида: `oak@2` → `oak`. У вариантов есть только кадр, не новая роль. */
+const baseKind = (kind) => String(kind).split("@")[0];
+/** Номер варианта: база = 0, `oak@2` = 2. */
+const variantOf = (kind) => {
+    const at = String(kind).indexOf("@");
+    return at < 0 ? 0 : Number(String(kind).slice(at + 1)) || 0;
 };
 /** Запись таблицы → нормализованный вид. Строка — это просто файл. */
 function modelOf(kind) {
-    const raw = PROP_MODEL[kind];
+    const base = baseKind(kind);
+    const raw = PROP_MODEL[base];
     if (!raw) return null;
     const spec = typeof raw === "string" ? { file: raw } : raw;
-    // `lit` — «разверни нормаль к камере». По умолчанию так делаем только с
-    // деревней: у её деталей тонкие грани, и тыльная сторона стены иначе
-    // выходит чёрной. Лёжащий хлам (бревно, осыпь, пень) — тот же случай с
-    // другой стороны: у цилиндра, положенного на бок, нам видна именно сторона,
+    const list = spec.models || (spec.file ? [spec.file] : []);
+    if (!list.length) return null;
+    const file = list[Math.min(variantOf(kind), list.length - 1)];
+    // `lit` — «разверни нормаль к камере»: у деталей деревни тонкие грани, и
+    // тыльная сторона стены иначе выходит чёрной. Лёжащий хлам (бревно, осыпь,
+    // пень) — тот же случай: у цилиндра, положенного на бок, видна сторона,
     // повёрнутая ОТ солнца, и без разворота бревно рисуется чёрной лестницей.
-    return { file: spec.file, pack: spec.pack || "kenney", fit: spec.fit || "y", px: spec.px || null, lit: !!spec.lit };
+    return {
+        file, base, pack: spec.pack || "kenney", fit: spec.fit || "y", px: spec.px || null,
+        lit: !!spec.lit, orient: spec.orient || null, spin: spec.spin ?? null
+    };
 }
-const KINDS = String(flag("kinds", null) || Object.keys(PROP_MODEL)).split(",");
+const KINDS = String(flag("kinds", null) || Object.keys(PROP_MODEL)).split(",").flatMap((kind) => {
+    const raw = PROP_MODEL[kind];
+    const list = raw && typeof raw === "object" ? raw.models : null;
+    return list && list.length > 1
+        ? [kind, ...list.slice(1).map((_, i) => `${kind}@${i + 1}`)]
+        : [kind];
+});
 
 /* ----------------------------- растеризация ----------------------------- */
 
@@ -199,10 +213,9 @@ function loadPng(file) {
 
 /**
  * Пак Kenney перекрашивается на рантайме: в GLB «grass» = бирюза (0.17,0.85,0.72),
- * «woodBarkDark» = лосось. Это не бапк — это заготовка под краску, и в moorfall
- * цвета подставляет движок. Мы делаем то же самое, только один раз при запекке:
- * имя материала → цвет мира. Множитель по яркости сохраняет разницу между
- * «тёмной хвоё» и «светлой листвой», которая в паке сидит в baseColorFactor.
+ * «woodBarkDark» = лосось. Это не баг — это заготовка под краску. Мы делаем то
+ * же самое, только один раз при запекке: имя материала → цвет мира. Множитель
+ * по яркости сохраняет разницу между «тёмной хвоё» и «светлой листвой».
  */
 const MATERIAL_TINT = [
     [/leaf|needle|pine|bush|grass|foliage|plant|reed|fern/i, "#4c6b45"],
@@ -213,15 +226,12 @@ const MATERIAL_TINT = [
     [/red|berry|mushroom|toadstool|cap/i, "#9c5140"],
     [/tan|sand|dirt|soil|ground|stem|_default/i, "#a3937a"]
 ];
-/**
- * Каменные пропы пака выкрашены «землёй» и «мхом» — salmon-дирт даёт белую
- * булку вместо валуна. Для каменной семьи переопределяем роль материала.
- */
+/** Каменные пропы пака выкрашены «землёй» и «мхом» — salmon-дирт даёт белую
+ * булку вместо валуна. Для каменной семьи переопределяем роль материала. */
 const STONE_KINDS = /rock|stone|scree|pebble|ore|flint/i;
 const STONE_TINT = {
     // Серый держится ниже 0.56 яркости: верхняя грань валуна получает полный
-    // свет солнца, и на более светлом камне она выбеливается в снежный ком —
-    // ровно так «булыжник» и выглядел в кадре.
+    // свет солнца, и на более светлом камне она выбеливается в снежный ком.
     grass: "#4e5a43", dirt: "#736f68", stone: "#7c7972", moss: "#59643f",
     snow: "#cfd8da", tan: "#7b7568", _default: "#736f68"
 };
@@ -240,10 +250,116 @@ function tintFactor(name, factor) {
 }
 
 /**
+ * glTF-узел несёт поворот и масштаб: Quaternius экспортирует Blender Z-up с
+ * поворотом -90° вокруг X, а Survival Pack ещё и масштабом ×348 (моделéй в
+ * сантиметрах). `readMesh` отдаёт вершины в системе модели, поэтому без
+ * мирового преобразования узла дерево ложилось на бок, а высотой становилась
+ * глубина кроны. Здесь считаем matrix узла для каждого меша. Формат —
+ * column-major, как в three.js; обход идёт по всем корням сцены.
+ */
+const mIdent = () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+function mMul(a, b) {
+    const o = new Array(16);
+    for (let c = 0; c < 4; c += 1) for (let r = 0; r < 4; r += 1) {
+        o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1]
+            + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+    }
+    return o;
+}
+function mTRS(t, q, s) {
+    const [x, y, z, w] = q;
+    const m = [
+        1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0,
+        2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0,
+        2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0,
+        0, 0, 0, 1
+    ];
+    for (let c = 0; c < 3; c += 1) for (let r = 0; r < 3; r += 1) m[c * 4 + r] *= s[c];
+    m[12] = t[0]; m[13] = t[1]; m[14] = t[2];
+    return m;
+}
+const mPoint = (m, x, y, z) => [
+    m[0] * x + m[4] * y + m[8] * z + m[12],
+    m[1] * x + m[5] * y + m[9] * z + m[13],
+    m[2] * x + m[6] * y + m[10] * z + m[14]
+];
+/** Нормаль: у выбранных паков масштаб узла равномерный, хватает поворота. */
+const mNormal = (m, x, y, z) => {
+    const v = [m[0] * x + m[4] * y + m[8] * z, m[1] * x + m[5] * y + m[9] * z, m[2] * x + m[6] * y + m[10] * z];
+    const l = Math.hypot(v[0], v[1], v[2]) || 1;
+    return [v[0] / l, v[1] / l, v[2] / l];
+};
+function meshWorldMatrices(json) {
+    const nodes = json.nodes || [];
+    const parent = new Map();
+    nodes.forEach((n, i) => (n.children || []).forEach(c => parent.set(c, i)));
+    const scene = json.scenes?.[json.scene || 0];
+    const roots = scene?.nodes || nodes.map((_, i) => i).filter(i => !parent.has(i));
+    const world = new Map();
+    const walk = (i, pm) => {
+        const n = nodes[i];
+        if (!n) return;
+        const wm = mMul(pm, mTRS(n.translation || [0, 0, 0], n.rotation || [0, 0, 0, 1], n.scale || [1, 1, 1]));
+        world.set(i, wm);
+        for (const c of n.children || []) walk(c, wm);
+    };
+    for (const r of roots) walk(r, mIdent());
+    const byMesh = new Map();
+    nodes.forEach((n, i) => {
+        if (n.mesh !== undefined && !byMesh.has(n.mesh)) byMesh.set(n.mesh, world.get(i) || mIdent());
+    });
+    return byMesh;
+}
+/** Вершины и нормали примитива в мировых координатах сцены. */
+function transformPrim(prim, m) {
+    const linearIdentity = m[0] === 1 && m[5] === 1 && m[10] === 1
+        && m[1] === 0 && m[2] === 0 && m[4] === 0 && m[6] === 0 && m[8] === 0 && m[9] === 0;
+    if (linearIdentity) return prim;              // сдвиг узла гасится привязкой к minY
+    const p = prim.positions, n = prim.normals;
+    const positions = new Float32Array(p.length);
+    for (let i = 0; i + 2 < p.length; i += 3) {
+        const v = mPoint(m, p[i], p[i + 1], p[i + 2]);
+        positions[i] = v[0]; positions[i + 1] = v[1]; positions[i + 2] = v[2];
+    }
+    let normals = n;
+    if (n) {
+        normals = new Float32Array(n.length);
+        for (let i = 0; i + 2 < n.length; i += 3) {
+            const v = mNormal(m, n[i], n[i + 1], n[i + 2]);
+            normals[i] = v[0]; normals[i + 1] = v[1]; normals[i + 2] = v[2];
+        }
+    }
+    return { ...prim, positions, normals };
+}
+/**
+ * Линейный baseColorFactor glTF → sRGB. Паки, которые красили материалами,
+ * хранят именно линейные числа: [0.07,0.12,0.05] — тёмная зелень, а не почти
+ * чёрный (0.07*255). Kenney и деревня в это не лезут: у них factor исторически
+ * задан готовым цветом под тинт/текстуру.
+ */
+const srgb = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);
+const sourceFactor = (f) => [srgb(f[0]), srgb(f[1]), srgb(f[2]), f[3] ?? 1];
+/** Поворот вокруг Y: модельная ось → заданное направление, x/z-плоскость. */
+function spinPositions(prim, theta) {
+    const c = Math.cos(theta), s = Math.sin(theta);
+    const turn = (arr) => {
+        const out = new Float32Array(arr.length);
+        for (let i = 0; i + 2 < arr.length; i += 3) {
+            const x = arr[i], z = arr[i + 2];
+            out[i] = c * x + s * z;
+            out[i + 1] = arr[i + 1];
+            out[i + 2] = -s * x + c * z;
+        }
+        return out;
+    };
+    return { ...prim, positions: turn(prim.positions), normals: prim.normals ? turn(prim.normals) : prim.normals };
+}
+
+/**
  * Модель → один кадр. Нормалей у low-poly пака нет (или они сглаженные), а нам
  * нужен именно гранёный свет: нормаль считаем по грани и пишем каждому из трёх
  * вершин, индексацию разворачиваем — растеризатор тогда не интерполирует shading
- * между гранями и низкая полигонажность остаётся видимой.
+ * между гранями, и низкая полигональность остаётся видимой.
  */
 function bakeKind(kind) {
     const spec = modelOf(kind);
@@ -253,14 +369,34 @@ function bakeKind(kind) {
     const full = path.join(dir, file);
     if (!fs.existsSync(full)) throw new Error(`нет файла ${full} — импортируйте пак (tools/pack-import.js, см. README пака)`);
     const rig = full.endsWith(".glb") ? readGlb(full) : readGltf(full);
+    const world = meshWorldMatrices(rig.json);
     const meshes = [];
     for (let m = 0; m < (rig.json.meshes?.length || 0); m += 1) {
-        for (const prim of readMesh(rig, m)) meshes.push(prim);
+        const matrix = world.get(m) || mIdent();
+        for (const prim of readMesh(rig, m)) meshes.push(transformPrim(prim, matrix));
     }
     if (!meshes.length) throw new Error(`${file}: ни одного примитива`);
-    const height = px || propHeight(kind, 1) || 8;                // пикселей экрана при зуме 1
+    const base = baseKind(kind);
+    const height = px || propHeight(base, 1) || 8;                   // пикселей экрана при зуме 1
     const basis = cameraBasis({ yaw: YAW, pitch: PITCH, target: [0, height * 0.45, 0], distance: height * 3.2 });
     const fwd = basis.fwd;
+    // `orient`: длинная ось модели — «вглубь» (палатка фасадом к камере) или
+    // «вдоль экрана» (телега боком). Без этого палатка Survival Pack вставала
+    // длинной стороной поперёк кадра, и fit:"y" раздувал её в 72 px ширины.
+    if (spec.orient) {
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (const prim of meshes) for (let i = 0; i + 2 < prim.positions.length; i += 3) {
+            minX = Math.min(minX, prim.positions[i]); maxX = Math.max(maxX, prim.positions[i]);
+            minZ = Math.min(minZ, prim.positions[i + 2]); maxZ = Math.max(maxZ, prim.positions[i + 2]);
+        }
+        const spanX = maxX - minX, spanZ = maxZ - minZ;
+        const axis = spec.orient === "side" ? basis.right : fwd;
+        let theta = Math.atan2(axis[0], axis[2]);
+        if (spanX > spanZ) theta += Math.PI / 2;
+        for (let m = 0; m < meshes.length; m += 1) meshes[m] = spinPositions(meshes[m], theta);
+    } else if (spec.spin != null) {
+        for (let m = 0; m < meshes.length; m += 1) meshes[m] = spinPositions(meshes[m], spec.spin);
+    }
     /**
      * ГАБАРИТ ВСЕЙ МОДЕЛИ. У детали конструктора примитивов несколько, и раньше
      * масштаб считался ДЛЯ КАЖДОГО из них: каждый растягивался к одному и тому
@@ -324,10 +460,9 @@ function bakeKind(kind) {
             const czm = (positions[a + 2] + positions[b + 2] + positions[c + 2]) / 3 - ctr[2];
             if (nx * cxm + ny * cym + nz * czm < 0) { nx = -nx; ny = -ny; nz = -nz; }
             // …и добиваем разворотом к камере: проп — билборд, задняя грань стены
-            // или внутренняя скат крышы не должны оставаться неосвещёнными,
-            // иначе в листе они чёрным пятном (у конструктора грани тонкие).
-            // …но только у конструктора: у Kenney-моделей задняя грань и должна
-            // оставаться тёмной, иначе крона дерева выцветает в плоское пятно.
+            // или внутренний скат крыши не должны оставаться неосвещёнными.
+            // Но только у конструктора/лёжачего хлама: у Kenney-моделей задняя
+            // грань и должна оставаться тёмной, иначе крона выцветает в пятно.
             if ((pack === "village" || spec.lit) && nx * fwd[0] + ny * fwd[1] + nz * fwd[2] > 0) { nx = -nx; ny = -ny; nz = -nz; }
             for (const o of [a, b, c]) { normals[o] = nx; normals[o + 1] = ny; normals[o + 2] = nz; }
         }
@@ -337,21 +472,20 @@ function bakeKind(kind) {
         const texture = packOf(pack).uvFlip ? flipV(textureRaw, texFile || mat.texture?.name || "tex") : textureRaw;
         // Текстура сама несёт цвет — красить её поверх фактора пака значит получить
         // кашу: для текстурных материалов factor остаётся как есть.
-        let factor = texture ? (mat.factor || [1, 1, 1, 1]) : tintFactor(mat.name, mat.factor);
-        if (!texture && STONE_KINDS.test(kind)) {
+        const srcColors = !!packOf(pack).sourceColors;
+        let factor = texture ? (mat.factor || [1, 1, 1, 1])
+            : (srcColors ? sourceFactor(mat.factor || [1, 1, 1, 1]) : tintFactor(mat.name, mat.factor));
+        if (!texture && !srcColors && STONE_KINDS.test(base)) {
             const hex = stoneRole(mat.name).replace("#", "");
-            const base = [parseInt(hex.slice(0, 2), 16) / 255, parseInt(hex.slice(2, 4), 16) / 255, parseInt(hex.slice(4, 6), 16) / 255];
+            const baseC = [parseInt(hex.slice(0, 2), 16) / 255, parseInt(hex.slice(2, 4), 16) / 255, parseInt(hex.slice(4, 6), 16) / 255];
             const l = Math.max(0.5, Math.min(1.15, lumOf(mat.factor) / 0.62));
-            factor = [base[0] * l, base[1] * l, base[2] * l, 1];
+            factor = [baseC[0] * l, baseC[1] * l, baseC[2] * l, 1];
         }
         // Модель в метрах: приводим к нужному размеру и ставим ногами в 0 —
         // ОДНИМ масштабом на всю модель (см. gSpan выше). «y» — рост по
-        // вертикали (дерево), «max» — самая длинная ось (бревно, крыша, ящик):
-        // у лежащей детали Y — это толщина, и подгонка по ней раздула бы проп
-        // во столько раз, во сколько он длинный. fit:"x" — подгонка по ШИРИНЕ
-        // следа: у стены, забора и фундамента важна непрерывность вдоль тайла,
-        // а не высота; модуль, подогнанный по вертикали, даёт 20 px при тайле
-        // 44 — и «ряд обелисков» вместо стены (это и был обвал в руинах).
+        // вертикали (дерево), «max» — самая длинная ось (бревно, крыша, ящик),
+        // «x» — ширина следа (стена, забор, фундамент): модуль, подогнанный по
+        // вертикали, даёт 20 px при тайле 44 — и «ряд обелисков» вместо стены.
         const scale = modelScale;
         const pos = new Float32Array(used * 3);
         for (let i = 0; i < used; i += 1) {
@@ -384,7 +518,7 @@ function bakeKind(kind) {
         return { positions: pos, normals, uv: texture ? uv : null, count: used, indices: null, factor, texture,
                  doubleSided: true };
     });
-    const w = Math.ceil(height * PX_PER_UNIT * 2) + 8;            // ширина с запасом на тень и уклон
+    const w = Math.ceil(height * PX_PER_UNIT * 2) + 8;               // ширина с запасом на тень и уклон
     const h = Math.ceil(height * PX_PER_UNIT) + 10;
     const frame = makeFrame(w, h);
     renderFrame(frame, { basis }, drawables, { pxPerUnit: PX_PER_UNIT });
@@ -504,12 +638,17 @@ function bakeAll() {
         try {
             const entry = bakeKind(kind);
             entry.pack = modelOf(kind).pack;
+            entry.base = baseKind(kind);
             entry.q = quantize(entry.frame, COLORS);
             out.push(entry);
         } catch (err) {
             console.log(`   (${kind}: ${err.message})`);
         }
     }
+    // Молчаливый пропуск = проп без кадра, а `paintProp3D` честно уйдёт на
+    // кривые: это надо заметить здесь, а не в кадре. Ошибку печатаем выше, а
+    // код возврата делаем ненулевым — иначе `npm run props3d` зелёный без пропа.
+    if (out.length !== KINDS.length) process.exitCode = 1;
     return out;
 }
 
@@ -535,7 +674,7 @@ function sheet(entries) {
         ctx.translate(x0 + cw / 2, y + ch * 0.82);
         ctx.scale(view, view);
         try {
-            paintProp(ctx, { kind: e.kind, size: 1, x: 0, y: 0, tx: 3 + i, ty: 7 + i * 2, variant: i % 4, hits: 0, berries: true, ore: "copper" }, 1.2, "spring");
+            paintProp(ctx, { kind: e.base || e.kind, size: 1, x: 0, y: 0, tx: 3 + i, ty: 7 + i * 2, variant: i % 4, hits: 0, berries: true, ore: "copper" }, 1.2, "spring");
         } catch (err) {
             console.log(`   [dbg] ${e.kind}: текущая отрисовка упала — ${err.message}`);
         }
@@ -614,11 +753,13 @@ if (EMIT) {
         };
     }
     const body = `/**
- * js/render/propsprites.js — ПРОПЫ, запечённые из CC0-моделей (Kenney Nature Kit
- * и Quaternius «Medieval Village MegaKit»). Генерирует \`node tools/prop-bake.js
- * --emit\`. Формат кадра тот же, что у героя: RLE-пары (длина, индекс палитры),
- * 0 = пусто, поток покрывает именно габоит (w×h), не кадр растеризатора.
- * Поля pack/source говорят, откуда модель, — чтобы перепечь можно было без\n * угадывания.
+ * js/render/propsprites.js — ПРОПЫ, запечённые из CC0-моделей (Kenney Nature Kit,
+ * Quaternius «Medieval Village MegaKit», «Ultimate Nature Pack», Survival Pack).
+ * Генерирует \`node tools/prop-bake.js --emit\`. Формат кадра тот же, что у героя:
+ * RLE-пары (длина, индекс палитры), 0 = пусто, поток покрывает именно габоит
+ * (w×h), не кадр растеризатора. Ключ «kind@N» — вариант модели из worldgen;
+ * база = вариант 0, и рантайм падает на неё, если номера нет. Поля pack/source
+ * говорят, откуда модель, — чтобы перепечь можно было без угадывания.
  * Не править руками.
  */
 export const PROP_SPRITES = ${JSON.stringify(kinds)};
