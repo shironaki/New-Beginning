@@ -390,6 +390,18 @@ export function installDevTools(game, win = window) {
         });
         row(...heroBtns);
         p.append(el("div", { className: "hint" }, [heroState]));
+        // Пропы: одного числа «видов» мало — важно, рисуются ли кадры и кто
+        // ушёл на процедурный запасной путь (серых коробок быть не должно).
+        const propState = el("span", { className: "val" });
+        function refreshPropState() {
+            import("../render/props3d.js").then((m) => {
+                const st = m.prop3dStatus();
+                const last = st.lastFallback ? ` · ${st.lastFallback.kind}: ${st.lastFallback.reason}` : "";
+                propState.textContent = `3D-пропы: ${st.enabled ? st.kinds : 0} видов, кадров ${st.sprites}`
+                    + ` · нарисовано ${st.stats.drawn}, fallback ${st.stats.fallbacks}${last}`;
+            }).catch((err) => { propState.textContent = `пропы: статус недоступен (${err.message})`; });
+        }
+        p.append(el("div", { className: "hint" }, [propState]));
 
         // ---- items
         add("Предметы");
@@ -487,6 +499,7 @@ export function installDevTools(game, win = window) {
                 n.slider.value = String(Math.round(game.needs[n.key]));
             }
             if (state.refreshHero) state.refreshHero();
+            if (state.refreshProps) state.refreshProps();
             noclipBtn.classList.toggle("on", state.noclip);
             speedBtns.forEach((b, i) => b.classList.toggle("on", state.speed === [1, 2, 4][i]));
             gridBtn.classList.toggle("on", state.grid);
@@ -506,6 +519,7 @@ export function installDevTools(game, win = window) {
         }
         state.refresh = refresh;
         state.refreshHero = refreshHeroState;
+        state.refreshProps = refreshPropState;
         refresh();
         setInterval(() => { if (state.open) refresh(); }, 500);
     }

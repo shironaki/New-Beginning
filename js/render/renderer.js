@@ -722,7 +722,13 @@ export class Renderer {
                     time: this.time, season: this.season,
                     weather: state.weather, groundWet: state.groundWet,
                     wind: state.underground ? 0 : Math.cos(state.windAngle || 0) * (state.windStrength || 0)
-                })) paintProp(ctx, o, this.time, this.season);
+                })) {
+                    // Запасной путь обязан стоять на той же высоте: крыша и
+                    // труба на `lift` не должны падать на землю, когда 3D-кадр
+                    // недоступен или выбран процедурный стиль.
+                    if (o.lift) ctx.translate(0, -o.lift);
+                    paintProp(ctx, o, this.time, this.season);
+                }
                 ctx.globalAlpha = 1;
                 if (o.kind === "campfire") {
                     const fire = fires && fires.get(o.id != null ? o.id : `${o.tx},${o.ty}`);

@@ -27,6 +27,7 @@
  *   --walk <dx,dy>     hold this input while simulating (prints, splashes)
  *   --dir <direction>  face down|up|left|right for attachment review
  *   --hero3d off       векторный герой вместо запечённых 3D-кадров (для сравнения)
+ *   --props3d off      процедурные пропы вместо запечённых 3D-кадров (для сравнения)
  *   --fallen           freeze a fallen pose after simulation
  *   --chop [kind]      сломать ближайший проп и снять кадр, когда обломки ещё
  *                      в воздухе (без kind — ближайшее дерево)
@@ -97,6 +98,14 @@ if (hero3d === "off") (await import("../js/render/hero3d.js")).HERO3D.enabled = 
 else if (hero3d) {
     const ok = await (await import("../js/render/hero3d.js")).hero3dQuality(String(hero3d));
     if (!ok) console.log(`   (герой: режим «${hero3d}» недоступен — играет то, что есть)`);
+}
+// Процедурный путь проверяется отдельно: у него тоже обязан быть КАЖДЫЙ вид,
+// а не серая коробка-заглушка, если 3D-кадр недоступен.
+const props3d = flag("props3d", null);
+if (props3d) {
+    const m = await import("../js/render/props3d.js");
+    m.PROPS3D.enabled = String(props3d) !== "off";
+    console.log(`   (пропы: ${m.PROPS3D.enabled ? "3D-кадры" : "процедурные кривые"})`);
 }
 
 const zone = flag("zone", null);

@@ -546,6 +546,24 @@ export function liveFrame(p, look, opts = {}) {
     }
     LIVE.frames += 1;
     const canvas = withInk(renderer.domElement);
+    // Общий холст нельзя кэшировать по одной лишь личности: WebGL кладёт в него
+    // новый кадр. Ревизия = всё, что меняет картинку: образ/окраска, поза,
+    // ракурс и свет. Без неё fitSheet (и лунный rim) держали первый, часто
+    // ночной, кадр: утром герой оставался чёрным, а анимация замирала.
+    const paint = look || p.look || {};
+    // Квант света — тот же, что у кэша 3D-пропов (props3d.sunKey): герой и двор
+    // пересобираются вместе, а не на каждый чих часов. Иначе rim/fit-кэши
+    // молотили бы десятки холстов в секунду на плавном ходе времени.
+    const q = (v, k) => Math.round(Number(v || 0) * k);
+    const toneKey = LIVE.tone
+        ? `${q(LIVE.tone.dir, 8)}:${q(LIVE.tone.elev, 8)}:${q(LIVE.tone.amp, 8)}`
+            + `:${q(LIVE.tone.amb, 16)}:${q(LIVE.tone.rough, 4)}`
+        : "";
+    const visual = [
+        entry.key, paint.skin || "", paint.coat || "", paint.pants || "", paint.hair || "",
+        pose.dir, pose.label, Math.floor(pose.frame), toneKey, opts.hideHands ? "no-hands" : ""
+    ].join("|");
+    canvas.__rev = visual;
     LAST = { entry, frame: pose.frame, label: pose.label, dir: pose.dir, f, canvas };
     return {
         canvas, dir: pose.dir, label: pose.label,
@@ -772,6 +790,24 @@ export function liveSkinnedPoints(look, label = "idle", frame = 0, dir = "down")
 }
 /** Пакетный базис кадра — наружу, чтобы инструменты сверяли ту же сетку. */
 export const liveFrameBasis = (dir) => frameForDir(dir);
+
+/**
+ * Тестовый 2D-холст вместо WebGL-рендерера: сцена, кости и весь путь кадра
+ * работают в node, а «GPU» — это уже нарисованный силуэт. Нужен, чтобы проверить
+ * не только геометрию, но и экранные слои (погода, лунный rim) на живом пути.
+ * В обычной игре функция не вызывается.
+ */
+export function liveTestRenderer(surface = null, paint = null) {
+    if (!LIVE.ready) return false;
+    renderer = surface ? { domElement: surface, render() { if (paint) paint(surface); } } : null;
+    gl = null;
+    // Смена «GPU» — это смена контекста: старый последний кадр и аудит первого
+    // кадра к новому холсту отношения не имеют.
+    LAST = null;
+    LIVE.audited = false;
+    LIVE.coverage = -1;
+    return true;
+}
 
 /** Готовность среды без WebGL-рендерера: сцена/кости/проекция работают и в node. */
 export function enableForTests(three) {

@@ -444,11 +444,13 @@ function paintCharacter(ctx, p) {
         // paintItem, и он обязан видеть тот же слой, что и тело.
         const tint = heroWeatherTint(p);
         const toned = tint ? tintedSheet(sprite.canvas, tint, sprite.pixels, sprite.wet) : sprite.canvas;
-        // Живой WebGL-кадр приходит новым содержимым в том же канвасе без
-        // `__rev`: кэш rim'а для него был бы ложным. Ему свет уже ставит
-        // `hero3dTone`/`liveSun`; rim — для запечённых листов.
-        const rimmed = (!sprite.live && p.moonRim > 0.002)
-            ? moonRimSheet(toned, p.moonRim) : toned;
+        // Rim нужен ОБОИМ путям: направленный свет/WebGL лепит грани, но не
+        // отделяет тёмный силуэт от такой же тёмной земли. Раньше live-кадр
+        // исключали из-за общего канваса без ревизии — и ночью живой герой
+        // оставался чёрным, тогда как лист получал лунный контур. Теперь живой
+        // кадр несёт `__rev` (геометрия+поза+свет), поэтому кэши rim и fitSheet
+        // честно пересобираются при смене любого из них.
+        const rimmed = p.moonRim > 0.002 ? moonRimSheet(toned, p.moonRim) : toned;
         const fit = fitSheet(ctx, rimmed, sprite.w, sprite.h);
         for (const hand of ["right", "left"]) if (behind[hand]) paintItem(hand, true);
         ctx.imageSmoothingEnabled = false;         // спрайт 1:1, интерполяция тут = каша
@@ -769,6 +771,11 @@ function tintedSheet(canvas, tint, pixels, weights) {
         c.globalAlpha = tint.a;
         c.fillRect(0, 0, tintSheet.width, tintSheet.height);
         c.restore();
+        // Путь без карты пикселей — это живой WebGL-кадр: его содержимое
+        // меняется каждый кадр. Ревизия обязана идти и здесь, иначе fitSheet/
+        // moonRimSheet держат первый дождь/снег, а в сухую погоду герой
+        // остаётся мокрым (и наоборот).
+        tintSheet.__rev = (tintSheet.__rev || 0) + 1;
         return tintSheet;
     }
     c.save();
