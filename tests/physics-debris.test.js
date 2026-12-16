@@ -10,7 +10,10 @@
 import { suite, test, assert, run } from "./tiny.js";
 import { ShimCanvas } from "../tools/canvas-shim.js";
 import { DebrisField, shardFan, DEBRIS } from "../js/world/debris.js";
-import { faceFactors, defaultSun, paintDebris3D, propSunFor, propSpritePixels, PROPS3D, setPropSun } from "../js/render/props3d.js";
+import {
+    faceFactors, defaultSun, paintDebris3D, paintProp3D, castShadow, propSunFor,
+    propSpritePixels, PROPS3D, setPropSun
+} from "../js/render/props3d.js";
 
 suite("падение и разрушение");
 
@@ -225,6 +228,84 @@ test("ночь темнее полудня, но не чёрная", () => {
     const dark = luminance(propSpritePixels("pine", "plain"));
     assert.lt(dark.mean, day.mean, "ночью должно быть темнее");
     assert.gt(dark.mean, day.mean * 0.35, "ночь не должна съедать материал целиком");
+});
+
+test("ночь гасит направленный свет, но ambient остаётся", () => {
+    const day = propSunFor({ weather: "clear" }, { dx: 0.55, dy: 0.30, alpha: 1 });
+    const night = propSunFor({ weather: "clear" }, { dx: 0.55, dy: 0.30, alpha: 0 });
+    assert.near(night.amp, 0, 0.0001, "после заката направленного солнца быть не должно");
+    assert.gt(night.amb, 0.3, "материал не проваливается в чёрный");
+    assert.lt(night.amb, day.amb, "ночь темнее дня");
+});
+
+// Длинная тень пропа — силуэт, сплющенный в плоскость земли. Её легко сломать
+// двумя знаками: тень уходит к солнцу или вверх, в небо. Проверяем по пикселям
+// на синтетическом силуэте, где видно обе координаты без влияния кадра.
+function shadowPixels(dir, scale = 1) {
+    const W = 400, H = 250, bx = 100, by = 100;
+    const src = new ShimCanvas(20, 50), sc = src.getContext("2d");
+    sc.fillStyle = "#000";
+    sc.beginPath(); sc.moveTo(10, 0); sc.lineTo(20, 50); sc.lineTo(0, 50); sc.fill();
+    const cv = new ShimCanvas(W, H), ctx = cv.getContext("2d");
+    ctx.translate(bx, by);
+    setPropSun({ dir, elev: 0.2, amp: 1, amb: 1, rough: 0 });
+    castShadow(ctx, { canvas: src, w: 20, h: 50 }, scale);
+    let minx = 0, maxx = 0, miny = 0, maxy = 0, n = 0, sx = 0, sy = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        if (cv.data[(y * W + x) * 4 + 3] <= 4) continue;
+        const dx = x - bx, dy = y - by;
+        minx = Math.min(minx, dx); maxx = Math.max(maxx, dx);
+        miny = Math.min(miny, dy); maxy = Math.max(maxy, dy);
+        n++; sx += dx; sy += dy;
+    }
+    return { minx, maxx, miny, maxy, n, cx: sx / n, cy: sy / n, w: maxx - minx + 1, h: maxy - miny + 1 };
+}
+
+test("тень пропа уходит от источника и ложится на землю, а не в небо", () => {
+    const right = shadowPixels(-1);   // свет слева — тень вправо
+    const left = shadowPixels(1);     // свет справа — тень влево
+    assert.gt(right.cx, 0, "тень обязана уйти вправо от источника слева");
+    assert.lt(left.cx, 0, "тень обязана уйти влево от источника справа");
+    assert.gte(right.miny, 0, "тень не поднимается выше основания пропа");
+    assert.gte(left.miny, 0, "тень не поднимается выше основания пропа");
+    assert.gt(right.maxy, 2, "тень лежит на земле, а не стоит вертикально");
+    setPropSun(defaultSun());
+});
+
+// Кадр пропа рисуется в ctx.scale(size), поэтому раньше тень получала size
+// дважды: локальный ctx.scale(sc) И scale в castShadow. У размера 2 тень
+// уезжала вчетверо дальше, а не вдвое. Считаем только то, что добавилось к
+// телу: cast shadow при amp=1 против того же кадра при amp=0.
+function propShadow(size) {
+    const W = 500, H = 400, bx = 150, by = 300;
+    const obj = { kind: "pine", tx: 3, ty: 6, size };
+    const render = (amp) => {
+        const cv = new ShimCanvas(W, H), ctx = cv.getContext("2d");
+        ctx.translate(bx, by);
+        setPropSun({ dir: -1, elev: 0.2, amp, amb: 1, rough: 0 });
+        paintProp3D(ctx, obj, { season: "spring" });
+        return cv;
+    };
+    const day = render(1), noCast = render(0);
+    let minx = 0, maxx = 0, n = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        if (day.data[i + 3] <= noCast.data[i + 3] + 4) continue;
+        const dx = x - bx;
+        minx = Math.min(minx, dx); maxx = Math.max(maxx, dx); n++;
+    }
+    return { w: maxx - minx + 1, n, minx, maxx };
+}
+
+test("тень пропа растёт линейно вместе с его размером, а не квадратично", () => {
+    const one = propShadow(1), two = propShadow(2), three = propShadow(3);
+    assert.gt(one.w, 5, "у сосны есть падающая тень");
+    assert.gt(two.w / one.w, 1.6, "двойной размер — примерно двойная тень");
+    assert.lt(two.w / one.w, 2.6, "тень не должна учетверяться");
+    assert.gt(three.w / one.w, 2.4, "тройной размер — примерно тройная тень");
+    assert.lt(three.w / one.w, 3.6, "и снова без квадрата");
+    assert.gt(two.minx, -30, "тень остаётся у основания пропа");
+    setPropSun(defaultSun());
 });
 
 test("буря глушит свет и добавляет блеск", () => {

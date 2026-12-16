@@ -251,11 +251,14 @@ function spriteFor(kind, tone, variant = 0) {
     // Свет по коду грани: при запечённом солнце (amp=0) поправок нет и кадр
     // идёт ровно так, как запечён. Шероховатость добавляется уже по пикселям —
     // иначе два соседних пикселя кроны светятся одинаково и «буря» не видна.
-    const sun0 = defaultSun();
+    // Ambient — тоже свет. Раньше при amp=0 все грани оставались на
+    // запечённом (дневном) уровне, и ночной лес мог оказаться светлее дневного
+    // после relight: «солнца нет» ошибочно читалось как «цвета не меняются».
+    // Убираем поправку только тогда, когда она действительно единичная.
     const shade = SUN.amp > 0 || SUN.amb !== 1 || SUN.rough > 0
-        ? (SUN.amp === 0 && SUN.rough === 0 ? null : faceFactors({ ...SUN, rough: 0 }))
+        ? faceFactors({ ...SUN, rough: 0 })
         : null;
-    const face = shade ? decodeFaces(entry) : (sun0 && null);
+    const face = shade ? decodeFaces(entry) : null;
     const img = ctx.createImageData ? ctx.createImageData(entry.w, entry.h) : { data: new Uint8ClampedArray(entry.w * entry.h * 4), width: entry.w, height: entry.h };
     for (let i = 0; i < index.length; i += 1) {
         const v = index[i];
@@ -328,6 +331,28 @@ export function paintProp3D(ctx, obj, opts = {}) {
     const size = obj.size || 1;
     const grow = 0.9 + hash2(obj.tx || 0, obj.ty || 0, 7) * 0.22;
     const sc = (SWAY.has(kind) ? grow : 1) * size;
+    // lift: деталь, которая стоит не на земле, а на другой детали (крыша на
+    // стене). Мир передаёт число в пикселях — см. placeStoryProps в worldgen.
+    const lift = obj.lift || 0;
+    const w = sprite.w, h = sprite.h;
+    ctx.save();
+    // Контактная тень — только у того, что стоит на земле. Пятно под деталью,
+    // стоящей на другой детали, и есть тот самый «летающий объект»: разрыв между
+    // спрайтом и тенью читается как воздух, каким бы аккуратным ни был lift.
+    //
+    // Тень рисуется в НЕмасштабированном контексте: `castShadow` сама раскладывает
+    // силуэт по `sc`. Раньше она вызывалась уже после `ctx.scale(sc, sc)` и ещё
+    // раз умножала координаты на `sc`, поэтому у выросшего/крупного пропа тень
+    // уезжала вбок и росла квадратично, а не вместе с деревом.
+    if (!lift) {
+        // Порядок важен: тень ложится ДО тела, иначе там, где силуэт наезжает на
+        // свою тень, по краю кадра видна светлая кайма.
+        castShadow(ctx, sprite, sc);
+        ctx.fillStyle = "rgba(14,12,10,0.22)";
+        ctx.beginPath();
+        ctx.ellipse(0, 0, w * 0.34 * sc, w * 0.13 * sc, 0, 0, Math.PI * 2);
+        ctx.fill();
+    }
     ctx.save();
     if (sc !== 1) ctx.scale(sc, sc);
     // Зеркало через тайл: иначе два одинаковых кадра рядом читаются как копипаста
@@ -341,26 +366,8 @@ export function paintProp3D(ctx, obj, opts = {}) {
                    + (opts.wind || 0) * 0.05;
         ctx.transform(1, 0, lean, 1, lean * sprite.h * 0.25, 0);
     }
-    // Контактная тень: без неё проп «летает». Долгой тени от солнца в этом
-    // кадре нет — свет модели уже запечён, так что остаётся только пятно под
-    // основанием.
-    // lift: деталь, которая стоит не на земле, а на другой детали (крыша на
-    // стене). Мир передаёт число в пикселях — см. placeStoryProps в worldgen.
-    const lift = obj.lift || 0;
-    const w = sprite.w, h = sprite.h;
-    // Контактная тень — только у того, что стоит на земле. Пятно под деталью,
-    // стоящей на другой детали, и есть тот самый «летающий объект»: разрыв между
-    // спрайтом и тенью читается как воздух, каким бы аккуратным ни был lift.
-    if (!lift) {
-        // Порядок важен: тень ложится ДО тела, иначе там, где силуэт наезжает на
-        // свою тень, по краю кадра видна светлая кайма.
-        castShadow(ctx, sprite, sc);
-        ctx.fillStyle = "rgba(14,12,10,0.22)";
-        ctx.beginPath();
-        ctx.ellipse(0, 0, w * 0.34, w * 0.13, 0, 0, Math.PI * 2);
-        ctx.fill();
-    }
     ctx.drawImage(sprite.canvas, Math.round(-w / 2), Math.round(-h - lift));
+    ctx.restore();
     ctx.restore();
     PROPS3D.stats.drawn += 1;
     return true;
@@ -380,7 +387,11 @@ export function propSunFor(state = {}, sun = { dx: 0.55, dy: 0.42, alpha: 1 }) {
     // Пасмурно и дождь: свет рассеянный — контраст граней падает, зато мокрая
     // кора ловит блики (rough). Гроза — максимум рассеивания и максимум блеска.
     const diffuse = { clear: 1, wind: 0.86, cloudy: 0.7, rain: 0.5, storm: 0.34, fog: 0.28, snow: 0.55 }[weather];
-    const amp = (0.34 + 0.66 * elev) * (diffuse === undefined ? 0.8 : diffuse) * (0.35 + 0.65 * day);
+    // Прямой свет гаснет вместе с солнцем. Раньше здесь стоял пол 0.35, и после
+    // заката оставался «ночной sun»: пропы продолжали бросать жёсткие тени, а в
+    // полночь азимут скачком переезжал с закатного на рассветный. Теперь ночь
+    // принадлежит ambient/LightMap и лунному rim, а не несуществующему солнцу.
+    const amp = (0.34 + 0.66 * elev) * (diffuse === undefined ? 0.8 : diffuse) * day;
     const wet = weather === "rain" || weather === "storm" || (state.groundWet || 0) > 0.4;
     return {
         dir: Math.max(-1, Math.min(1, -sun.dx)),
@@ -441,8 +452,19 @@ export function castShadow(ctx, sprite, scale = 1) {
     // Темнее у земли и на косом свету, бледнеет к полудню — та же логика, что у
     // длины: свет скользит вдоль поверхности.
     ctx.globalAlpha = Math.min(0.42, 0.14 + stretch * 0.22) * Math.min(1, amp + 0.35);
-    ctx.transform(1, 0, -dir * stretch * scale, 0.22 + 0.1 * elev, 0, 0);
-    ctx.drawImage(sil, Math.round(-sprite.w * scale / 2), -Math.round(sprite.h * scale));
+    // Локальный масштаб пропа входит в саму матрицу. У paintProp3D контекст уже
+    // не масштабирован, а у осколка масштаб тела применяется позже — поэтому
+    // функция обязана быть самостоятельной: ширина, длина и вертикальная
+    // проекция тени меняются вместе со `scale`, а основание остаётся на (0,0).
+    const sy = 0.22 + 0.1 * elev;
+    // `dir` — направление НА источник (как в faceFactors), а тень уходит от
+    // него, поэтому горизонтальный сдвиг идёт с обратным знаком. Плоскость
+    // земли наклонена к зрителю: вершина силуэта (v = −h) уходит ВНИЗ по
+    // экрану, поэтому вертикальный коэффициент отрицательный. Раньше оба
+    // знака были перепутаны: тень 3D-пропа ложилась влево и вверх, против
+    // солнца и против процедурных теней, — «вторая крона» над деревом.
+    ctx.transform(scale, 0, dir * stretch * scale, -sy * scale, 0, 0);
+    ctx.drawImage(sil, Math.round(-sprite.w / 2), -Math.round(sprite.h));
     ctx.restore();
     PROPS3D.stats.shadows = (PROPS3D.stats.shadows || 0) + 1;
     return true;
