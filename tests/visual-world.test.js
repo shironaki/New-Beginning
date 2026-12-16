@@ -27,7 +27,7 @@ import { META as GRADED_META } from "../js/render/heroframes.js";
 const GRADED_CELL = GRADED_META.cell;
 import { paintProp3D, prop3dStatus, PROPS3D } from "../js/render/props3d.js";
 import * as propSun from "../js/render/props3d.js";
-import { PROP_HEIGHT, propHeight } from "../js/render/tilesart.js";
+import { PROP_HEIGHT, propHeight, paintProp } from "../js/render/tilesart.js";
 import { unsupportedBy } from "../js/world/debris.js";
 import { ITEMS } from "../js/sandbox/items.js";
 
@@ -502,6 +502,26 @@ test("возврат с гладкого рига обратно на грейд
     }
     if (was !== "grade") await hero3d.hero3dQuality(was);
 });
+test("процедурный запасной путь знает КАЖДЫЙ игровой проп: серых коробок нет", () => {
+    // Ровно этот кадр ловил P0: когда 3D-слой выключен или кадр не собрался,
+    // paintProp проваливался в default и рисовал серый прямоугольник 10×8.
+    // Проверяем все виды из PROPS, а не только те, что попались на скриншоте.
+    const placeholder = [138, 122, 106];                 // #8a7a6a из старого default
+    for (const kind of Object.keys(PROPS)) {
+        const cv = new ShimCanvas(150, 140), ctx = cv.getContext("2d");
+        ctx.translate(75, 120);
+        paintProp(ctx, { kind, tx: 5, ty: 9, x: 80, y: 144, size: 1 }, 1.5, "spring");
+        let ink = 0, boxes = 0;
+        for (let i = 0; i < cv.data.length; i += 4) {
+            if (cv.data[i + 3] < 20) continue;
+            ink += 1;
+            if (cv.data[i] === placeholder[0] && cv.data[i + 1] === placeholder[1]
+                && cv.data[i + 2] === placeholder[2]) boxes += 1;
+        }
+        assert.gt(ink, 20, `${kind}: процедурный путь оставил пустое место`);
+        assert.eq(boxes, 0, `${kind}: в кадре серая коробка-заглушка ${placeholder}`);
+    }
+});
 test("запеченный кадр пропа рисуется, а побитый и незнакомый уходят к кривым", () => {
     // Среде нужен createElement('canvas'): в браузере он есть, в тесте — подстава.
     if (!globalThis.document) {
@@ -519,10 +539,16 @@ test("запеченный кадр пропа рисуется, а побиты
     assert.eq(PROPS3D.stats.drawn, n0 + 1, "счетчик отрисовок должен идти");
     assert.ok(paintProp3D(ctx, { kind: "tent", tx: 1, ty: 1 }),
         "палатка теперь запечена из Survival Pack — её рисует 3D-слой");
+    const before = prop3dStatus();
+    assert.ok(before.ready, `статус должен видеть готовый canvas: ${before.reason || "ок"}`);
     assert.ok(!paintProp3D(ctx, { kind: "no_such_prop", tx: 1, ty: 1 }),
         "у незнакомого вида кадра нет — его рисуют кривые");
     assert.ok(!paintProp3D(ctx, { kind: "pine", tx: 1, ty: 1, hits: 1 }), "побитый проп остаётся процедурным");
-    assert.eq(prop3dStatus().kinds, Object.keys(PROP_SPRITES).length, "статус обязан врать, если лист не тот");
+    const status = prop3dStatus();
+    assert.eq(status.kinds, Object.keys(PROP_SPRITES).length, "статус обязан врать, если лист не тот");
+    assert.eq(status.stats.fallbacks, before.stats.fallbacks + 2, "оба отказа обязаны попасть в диагностику");
+    assert.eq(status.lastFallback.kind, "pine", "последний fallback должен называть вид, а не молчать");
+    assert.ok(/побит/.test(status.lastFallback.reason), status.lastFallback.reason);
 });
 /** Габарит ВСЕЙ gltf-модели: union по всем POSITION-аксессорам всех примитивов. */
 function gltfBox(file) {
@@ -1305,6 +1331,99 @@ test("диагноз live-слоя откатывает на ЛИСТ, а не �
         live.LIVE.reason = ""; live.LIVE.error = ""; live.LIVE.audited = false;
         hero3d.HERO3D.live = false; hero3d.HERO3D.error = "";
         if (was !== "grade") await hero3d.hero3dQuality(was);
+    });
+});
+
+test("живой кадр не застревает в кэше: ночь сменяется утром, а не остаётся чёрной", async () => {
+    return withDom(async () => {
+        const [THREE, live, hero3d, { drawCharacter }] = await Promise.all([
+            THREE_MOD(), liveMod(), import("../js/render/hero3d.js"), import("../js/render/character.js")
+        ]);
+        assert.ok(live.enableForTests(THREE));
+        const baseCreate = globalThis.document.createElement.bind(globalThis.document);
+        globalThis.document.createElement = (tag) => (tag === "canvas" ? new ShimCanvas(300, 150) : baseCreate(tag));
+        let fill = "#101018";
+        const source = new ShimCanvas(101, 113);
+        live.liveTestRenderer(source, (cv) => {
+            const c = cv.getContext("2d");
+            c.clearRect(0, 0, cv.width, cv.height);
+            c.fillStyle = fill;
+            c.fillRect(20, 10, 60, 100);
+        });
+        const look = { gender: "male", hairStyle: "long", skin: "#e0b594", coat: "#446d68", pants: "#48473e", hair: "#302b29" };
+        const shot = () => {
+            const cv = new ShimCanvas(180, 200), ctx = cv.getContext("2d");
+            ctx.translate(90, 180); ctx.scale(2, 2);
+            drawCharacter(ctx, { dir: "down", look, idleTime: 1, moonRim: 0, wet: 0, weather: "clear" });
+            return cv;
+        };
+        try {
+            assert.ok(await hero3d.hero3dQuality("live"), "тестовый WebGL-путь обязан включиться");
+            hero3d.hero3dTone({ dir: 0, elev: 0.1, amp: 0, amb: 0.2, rough: 0 });
+            const night = shot();
+            fill = "#e04030";
+            hero3d.hero3dTone({ dir: 0.2, elev: 0.7, amp: 1, amb: 1, rough: 0 });
+            const morning = shot();
+            let changed = 0, nightLum = 0, morningLum = 0, lit = 0;
+            for (let i = 0; i < night.data.length; i += 4) {
+                if (night.data[i] !== morning.data[i] || night.data[i + 1] !== morning.data[i + 1]
+                    || night.data[i + 2] !== morning.data[i + 2]) changed += 1;
+                if (morning.data[i + 3] < 20) continue;
+                lit += 1;
+                nightLum += 0.2126 * night.data[i] + 0.7152 * night.data[i + 1] + 0.0722 * night.data[i + 2];
+                morningLum += 0.2126 * morning.data[i] + 0.7152 * morning.data[i + 1] + 0.0722 * morning.data[i + 2];
+            }
+            assert.gt(changed, 3000, "fitSheet отдал старый кадр: ночью собранный герой остался чёрным утром");
+            assert.gt(morningLum / Math.max(1, lit), nightLum / Math.max(1, lit) + 10,
+                "утром живой герой обязан светлеть, а не носить ночной кадр");
+        } finally {
+            live.liveTestRenderer(null);
+            live.LIVE.tone = null;
+            hero3d.HERO3D.live = false;
+            hero3d.HERO3D.tone = null;
+            await hero3d.hero3dQuality("grade");
+        }
+    });
+});
+
+test("живой герой получает лунный rim, как запечённый лист", async () => {
+    return withDom(async () => {
+        const [THREE, live, hero3d, { drawCharacter }] = await Promise.all([
+            THREE_MOD(), liveMod(), import("../js/render/hero3d.js"), import("../js/render/character.js")
+        ]);
+        live.enableForTests(THREE);
+        const baseCreate = globalThis.document.createElement.bind(globalThis.document);
+        globalThis.document.createElement = (tag) => (tag === "canvas" ? new ShimCanvas(300, 150) : baseCreate(tag));
+        const source = new ShimCanvas(101, 113);
+        live.liveTestRenderer(source, (cv) => {
+            const c = cv.getContext("2d");
+            c.clearRect(0, 0, cv.width, cv.height);
+            c.fillStyle = "#707078";
+            c.fillRect(20, 10, 60, 100);
+        });
+        const look = { gender: "male", hairStyle: "long", skin: "#e0b594", coat: "#446d68", pants: "#48473e", hair: "#302b29" };
+        const shot = (moonRim) => {
+            const cv = new ShimCanvas(180, 200), ctx = cv.getContext("2d");
+            ctx.translate(90, 180); ctx.scale(2, 2);
+            drawCharacter(ctx, { dir: "down", look, idleTime: 1, moonRim, wet: 0, weather: "clear" });
+            return cv;
+        };
+        try {
+            assert.ok(await hero3d.hero3dQuality("live"));
+            const plain = shot(0), moon = shot(0.9);
+            let changed = 0;
+            for (let i = 0; i < plain.data.length; i += 4) {
+                if (plain.data[i] !== moon.data[i] || plain.data[i + 1] !== moon.data[i + 1]
+                    || plain.data[i + 2] !== moon.data[i + 2]) changed += 1;
+            }
+            assert.gt(changed, 1000, "лунный rim не дошёл до живого кадра — ночью герой снова чёрный");
+        } finally {
+            live.liveTestRenderer(null);
+            live.LIVE.tone = null;
+            hero3d.HERO3D.live = false;
+            hero3d.HERO3D.tone = null;
+            await hero3d.hero3dQuality("grade");
+        }
     });
 });
 

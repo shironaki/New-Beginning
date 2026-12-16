@@ -44,8 +44,18 @@ export const PROPS3D = {
     reason: null,
     // Принудительный тон кадра для сравнения стилей: ?props3dTone=winter.
     tone: null,
-    stats: { sprites: 0, drawn: 0, skipped: 0, lit: 0 }
+    stats: { sprites: 0, drawn: 0, skipped: 0, lit: 0, shadows: 0, fallbacks: 0, fallbackByReason: {} },
+    // Почему конкретный проп ушёл к процедурным кривым. Счётчики внизу нужны
+    // панели/тестам: «спрайтов 30» ещё не значит, что на экране они рисуются.
+    lastFallback: null
 };
+
+function noteFallback(kind, reason) {
+    PROPS3D.stats.fallbacks += 1;
+    const by = PROPS3D.stats.fallbackByReason;
+    by[reason] = (by[reason] || 0) + 1;
+    PROPS3D.lastFallback = { kind, reason };
+}
 
 /**
  * Свет. Запечённый кадр несёт в себе один раз выбранный источник света, и на
@@ -245,7 +255,13 @@ function spriteFor(kind, tone, variant = 0) {
     if (!entry) return null;
     const cv = makeCanvas(entry.w, entry.h);
     if (!cv || !cv.getContext) { PROPS3D.enabled = false; PROPS3D.reason = "нет document.createElement('canvas')"; return null; }
-    const ctx = cv.getContext("2d");
+    const ctx = cv.getContext ? cv.getContext("2d") : null;
+    if (!ctx) {
+        PROPS3D.enabled = false;
+        PROPS3D.reason = "canvas не дал 2D-контекст";
+        noteFallback(kind, PROPS3D.reason);
+        return null;
+    }
     const pal = variantPal(tintPal(entry.palette, tone), kind, variant);
     const index = decodeStream(entry);
     // Свет по коду грани: при запечённом солнце (amp=0) поправок нет и кадр
@@ -296,6 +312,10 @@ function spriteFor(kind, tone, variant = 0) {
     const sprite = { canvas: cv, w: entry.w, h: entry.h, height: entry.height || entry.h / PPU };
     CACHE.set(key, sprite);
     PROPS3D.stats.sprites = CACHE.size;
+    // Среда могла появиться позже первого кадра (тестовый canvas, возврат из
+    // фона). Успешная сборка снимает старую причину, иначе штамп навсегда
+    // показывал бы «не готов» при уже работающих спрайтах.
+    PROPS3D.reason = null;
     return sprite;
 }
 
@@ -313,8 +333,12 @@ function hash2(x, y, salt = 0) {
 export function paintProp3D(ctx, obj, opts = {}) {
     if (!PROPS3D.enabled) return false;
     const kind = obj.kind;
-    if (!PROP_SPRITES[kind]) return false;
-    if (obj.hits) { PROPS3D.stats.skipped += 1; return false; }
+    if (!PROP_SPRITES[kind]) { noteFallback(kind, "нет 3D-кадра"); return false; }
+    if (obj.hits) {
+        PROPS3D.stats.skipped += 1;
+        noteFallback(kind, "проп побит — нужна целая модель");
+        return false;
+    }
     const season = opts.season || "spring";
     const tone = resolveTone(opts);
     // У травы variant всегда 0 (его мир не раздаёт), а тип — mint/sage/yarrow —
@@ -326,7 +350,7 @@ export function paintProp3D(ctx, obj, opts = {}) {
     if (kind === "bush") variant = obj.berries ? 2 : variant % 2;
     if (kind === "flower") variant %= FLOWER_PETALS.length;
     const sprite = spriteFor(kind, tone, variant) || spriteFor(kind, "plain", variant);
-    if (!sprite) return false;
+    if (!sprite) { noteFallback(kind, "кадр не собран"); return false; }
 
     const size = obj.size || 1;
     const grow = 0.9 + hash2(obj.tx || 0, obj.ty || 0, 7) * 0.22;
@@ -478,7 +502,7 @@ export function castShadow(ctx, sprite, scale = 1) {
 export function paintDebris3D(ctx, body, opts = {}) {
     if (!PROPS3D.enabled) return false;
     const kind = PROP_SPRITES[body.kind] ? body.kind : "log";
-    if (!PROP_SPRITES[kind]) return false;
+    if (!PROP_SPRITES[kind]) { noteFallback(kind, "нет 3D-кадра обломка"); return false; }
     const tone = resolveTone(opts);
     const sprite = spriteFor(kind, tone) || spriteFor(kind, "plain");
     if (!sprite) return false;
@@ -537,14 +561,21 @@ export function propSpritePixels(kind, tone = resolveTone({})) {
 function prop3dKinds() { return Object.keys(PROP_SPRITES); }
 /** Причина отказа, если включённый режим ничего не нарисовал. */
 export function prop3dStatus() {
+    const canCanvas = typeof document !== "undefined" && !!document.createElement;
     return {
-        enabled: PROPS3D.enabled && typeof document !== "undefined" && !!document.createElement,
+        enabled: PROPS3D.enabled && canCanvas,
+        // ready = среде вообще есть чем растить кадры. enabled=false после
+        // неудачного makeCanvas не должен выглядеть как «всё ок, но пусто».
+        ready: PROPS3D.enabled && canCanvas && !PROPS3D.reason,
         reason: PROPS3D.reason,
         kinds: prop3dKinds().length,
+        entries: Object.keys(PROP_SPRITES).length,
         tone: PROPS3D.tone,
         sun: { ...SUN },
         sunKey: SUN_KEY,
         sprites: CACHE.size,
+        stats: { ...PROPS3D.stats, fallbackByReason: { ...PROPS3D.stats.fallbackByReason } },
+        lastFallback: PROPS3D.lastFallback ? { ...PROPS3D.lastFallback } : null,
         pxPerUnit: PPU
     };
 }

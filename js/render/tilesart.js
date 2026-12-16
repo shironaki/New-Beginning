@@ -2274,6 +2274,231 @@ function stoneBody(ctx, seedA, seedB, grade, tone, archetype, ore = null, snow =
     return { rx, ry, bottom };
 }
 
+/**
+ * Процедурные запасные виды для пропадов, у которых есть запечённая 3D-модель.
+ * Раньше switch их не знал и проваливался в `default`: серая коробка 10×8
+ * (`#8a7a6a`) — именно её игрок видел вместо ящика, забора и стены, когда
+ * 3D-слой выключен или кадр недоступен. Набор видов не должен меняться на лету:
+ * и модельный, и процедурный путь обязаны рисовать КАЖДЫЙ игровой kind.
+ */
+function drawMushroomPatch(ctx, obj, s, season) {
+    if (!(obj.lift > 0)) shadowEllipse(ctx, 9 * s, 2.8 * s, 0.22, 7 * s);
+    const caps = [
+        [-5, 0, 2.6, 1.7, "#9b5538"], [-0.5, -1, 3.6, 2.2, "#c47b45"],
+        [5, 0, 2.4, 1.6, "#86452f"], [2.2, 1, 1.8, 1.3, "#d2a05c"]
+    ];
+    for (let i = 0; i < caps.length; i++) {
+        const [x, y, rx, ry, color] = caps[i];
+        const hh = (4 + h(obj.tx + i, obj.ty, 61) * 3) * s;
+        ctx.fillStyle = "#d8c6a4";
+        ctx.beginPath();
+        ctx.moveTo(x * s - rx * 0.28 * s, y * s);
+        ctx.lineTo(x * s - rx * 0.18 * s, y * s - hh);
+        ctx.lineTo(x * s + rx * 0.22 * s, y * s - hh);
+        ctx.lineTo(x * s + rx * 0.34 * s, y * s);
+        ctx.closePath(); ctx.fill();
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.ellipse(x * s, (y * s - hh) * 0.96, rx * s, ry * s, 0, Math.PI, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(255,230,190,0.28)";
+        ctx.beginPath();
+        ctx.ellipse((x - rx * 0.25) * s, (y * s - hh) * 0.96 - ry * 0.35 * s,
+            rx * 0.45 * s, ry * 0.32 * s, -0.2, Math.PI, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(244,224,190,0.8)";
+        ctx.beginPath(); ctx.arc((x - 0.5) * s, (y * s - hh) * 0.96 - ry * 0.45 * s, 0.55 * s, 0, Math.PI * 2); ctx.fill();
+        if (season === "winter") {
+            ctx.fillStyle = "#e8f1f7";
+            ctx.beginPath(); ctx.ellipse(x * s, (y * s - hh) * 0.96 - ry * 0.65 * s, rx * 0.9 * s, ry * 0.45 * s, 0, Math.PI, Math.PI * 2); ctx.fill();
+        }
+    }
+}
+
+function drawFence(ctx, obj, s, season) {
+    if (!(obj.lift > 0)) shadowEllipse(ctx, 13 * s, 3.2 * s, 0.24, 20 * s);
+    for (const x of [-9, 9]) {
+        ctx.fillStyle = "#4a3422";
+        ctx.beginPath();
+        ctx.moveTo((x - 2.2) * s, 0); ctx.lineTo((x - 1.7) * s, -18 * s);
+        ctx.lineTo(x * s, -21 * s); ctx.lineTo((x + 1.7) * s, -18 * s);
+        ctx.lineTo((x + 2.2) * s, 0); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = "#8b6742";
+        ctx.beginPath();
+        ctx.moveTo((x - 1.5) * s, -0.5 * s); ctx.lineTo((x - 1.1) * s, -17.5 * s);
+        ctx.lineTo(x * s, -19.8 * s); ctx.lineTo((x + 0.9) * s, -17.5 * s);
+        ctx.lineTo((x + 1.3) * s, -0.5 * s); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = "rgba(255,230,180,0.18)";
+        ctx.fillRect((x - 0.8) * s, -16 * s, 0.8 * s, 14 * s);
+    }
+    for (const y of [-14, -7]) {
+        ctx.fillStyle = "#4a3422"; ctx.fillRect(-11 * s, (y - 1) * s, 22 * s, 3.2 * s);
+        ctx.fillStyle = "#936c43"; ctx.fillRect(-11 * s, y * s, 22 * s, 2.4 * s);
+        ctx.fillStyle = "rgba(255,230,180,0.2)"; ctx.fillRect(-10 * s, y * s, 20 * s, 0.6 * s);
+        ctx.fillStyle = "#3b3130";
+        for (const x of [-9, 9]) ctx.fillRect((x - 0.45) * s, (y + 0.3) * s, 0.9 * s, 0.9 * s);
+    }
+    if (season === "winter") {
+        ctx.fillStyle = "#e6eff5";
+        ctx.fillRect(-11 * s, -15.2 * s, 22 * s, 1.2 * s);
+        for (const x of [-9, 9]) {
+            ctx.beginPath(); ctx.ellipse(x * s, -20.4 * s, 2.1 * s, 0.8 * s, 0, Math.PI, Math.PI * 2); ctx.fill();
+        }
+    }
+}
+
+function drawCrate(ctx, obj, s, season) {
+    if (!(obj.lift > 0)) shadowEllipse(ctx, 11 * s, 3.2 * s, 0.26, 16 * s);
+    const k = h(obj.tx, obj.ty, 21);
+    const wood = k > 0.5 ? "#8a6036" : "#7b5532";
+    // Боковая грань — ящик не плоский квадрат, а объёмный брус.
+    ctx.fillStyle = "#4a3422";
+    ctx.beginPath(); ctx.moveTo(8 * s, -15 * s); ctx.lineTo(12 * s, -12 * s);
+    ctx.lineTo(12 * s, -2 * s); ctx.lineTo(8 * s, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#5f4128";
+    ctx.beginPath(); ctx.moveTo(8.6 * s, -13.5 * s); ctx.lineTo(11 * s, -11.4 * s);
+    ctx.lineTo(11 * s, -2.8 * s); ctx.lineTo(8.6 * s, -1.2 * s); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = wood;
+    ctx.fillRect(-9 * s, -15 * s, 17 * s, 15 * s);
+    ctx.fillStyle = "rgba(255,225,170,0.14)";
+    for (let y = -13.5; y < -1; y += 3) ctx.fillRect(-8.2 * s, y * s, 15.2 * s, 0.7 * s);
+    ctx.strokeStyle = "#4a3422"; ctx.lineWidth = 1.4 * s;
+    ctx.strokeRect(-9 * s, -15 * s, 17 * s, 15 * s);
+    ctx.lineWidth = 1.8 * s;
+    ctx.beginPath(); ctx.moveTo(-7.5 * s, -13.5 * s); ctx.lineTo(7 * s, -1.5 * s);
+    ctx.moveTo(7 * s, -13.5 * s); ctx.lineTo(-7.5 * s, -1.5 * s); ctx.stroke();
+    ctx.fillStyle = "#3b3130";
+    for (const [x, y] of [[-7, -13], [6, -13], [-7, -2], [6, -2]]) {
+        ctx.beginPath(); ctx.arc(x * s, y * s, 0.7 * s, 0, Math.PI * 2); ctx.fill();
+    }
+    if (season === "winter") {
+        ctx.fillStyle = "#e6eff5";
+        ctx.beginPath(); ctx.moveTo(-9 * s, -15 * s); ctx.lineTo(8 * s, -15 * s);
+        ctx.lineTo(12 * s, -12 * s); ctx.lineTo(-5 * s, -12 * s); ctx.closePath(); ctx.fill();
+    }
+}
+
+function drawHutWall(ctx, obj, s, season) {
+    if (!(obj.lift > 0)) shadowEllipse(ctx, 18 * s, 4.5 * s, 0.28, 50 * s);
+    const warm = h(obj.tx, obj.ty, 29) > 0.5;
+    ctx.fillStyle = warm ? "#b7a17b" : "#aa9572";
+    ctx.fillRect(-16 * s, -50 * s, 32 * s, 50 * s);
+    ctx.fillStyle = "rgba(80,58,36,0.16)";
+    for (let y = -46; y < 0; y += 5) ctx.fillRect(-15.5 * s, y * s, 31 * s, 1.2 * s);
+    // Тёмный каркас: стойки, обвязка и укосина.
+    ctx.fillStyle = "#4a3828";
+    ctx.fillRect(-17 * s, -50 * s, 3 * s, 50 * s);
+    ctx.fillRect(14 * s, -50 * s, 3 * s, 50 * s);
+    ctx.fillRect(-17 * s, -50 * s, 34 * s, 3.4 * s);
+    ctx.fillRect(-17 * s, -4 * s, 34 * s, 4 * s);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(-14 * s, -46.6 * s, 28 * s, 42.6 * s); ctx.clip();
+    ctx.strokeStyle = "#4a3828"; ctx.lineWidth = 2.6 * s;
+    ctx.beginPath(); ctx.moveTo(-13 * s, -44 * s); ctx.lineTo(13 * s, -4 * s); ctx.stroke();
+    ctx.restore();
+    // Дверной проём с косяком — на глухой стене он читается как вход.
+    ctx.fillStyle = "#2b2119"; ctx.fillRect(-5.5 * s, -24 * s, 11 * s, 24 * s);
+    ctx.fillStyle = "#5a422c";
+    ctx.fillRect(-7 * s, -25 * s, 2 * s, 25 * s); ctx.fillRect(5 * s, -25 * s, 2 * s, 25 * s);
+    ctx.fillRect(-7 * s, -25 * s, 14 * s, 2 * s);
+    ctx.fillStyle = "#17110d";
+    ctx.beginPath(); ctx.arc(3.2 * s, -11 * s, 0.8 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "rgba(255,238,190,0.18)"; ctx.fillRect(-14 * s, -47 * s, 28 * s, 1.2 * s);
+    if (season === "winter") {
+        ctx.fillStyle = "#e6eff5";
+        ctx.fillRect(-17 * s, -51.5 * s, 34 * s, 1.8 * s);
+        ctx.fillRect(-7 * s, -25.5 * s, 14 * s, 1 * s);
+    }
+}
+
+function drawHutRoof(ctx, obj, s, season) {
+    if (!(obj.lift > 0)) shadowEllipse(ctx, 23 * s, 5 * s, 0.3, 52 * s);
+    const left = [[-25, 0], [0, -52], [0, -4]] .map(([x, y]) => [x * s, y * s]);
+    const right = [[25, 0], [0, -52], [0, -4]].map(([x, y]) => [x * s, y * s]);
+    ctx.fillStyle = season === "winter" ? "#aebfc9" : "#6f4130";
+    ctx.beginPath(); ctx.moveTo(...left[0]); ctx.lineTo(...left[1]); ctx.lineTo(...left[2]); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = season === "winter" ? "#d5e1e8" : "#93553a";
+    ctx.beginPath(); ctx.moveTo(...right[0]); ctx.lineTo(...right[1]); ctx.lineTo(...right[2]); ctx.closePath(); ctx.fill();
+    // Черепичные ряды и конёк: та же крыша, что у 3D-кадра, только кривыми.
+    ctx.strokeStyle = "rgba(44,28,20,0.42)"; ctx.lineWidth = 0.9 * s;
+    for (let y = -8; y > -48; y -= 6) {
+        const half = 25 * (1 + y / 52);
+        ctx.beginPath(); ctx.moveTo(-half * s, y * s); ctx.lineTo(half * s, y * s); ctx.stroke();
+    }
+    ctx.strokeStyle = "rgba(255,220,170,0.2)";
+    for (let x = -18; x <= 18; x += 6) {
+        ctx.beginPath(); ctx.moveTo(x * s, -2 * s); ctx.lineTo(x * 0.08 * s, -47 * s); ctx.stroke();
+    }
+    ctx.strokeStyle = season === "winter" ? "#edf5fa" : "#b6734c";
+    ctx.lineWidth = 2.2 * s; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(0, -52 * s); ctx.lineTo(0, -4 * s); ctx.stroke();
+    ctx.fillStyle = "#3b2920";
+    ctx.beginPath(); ctx.moveTo(-26 * s, 0); ctx.lineTo(26 * s, 0);
+    ctx.lineTo(23 * s, -3 * s); ctx.lineTo(-23 * s, -3 * s); ctx.closePath(); ctx.fill();
+}
+
+function drawChimney(ctx, obj, s, season) {
+    if (!(obj.lift > 0)) shadowEllipse(ctx, 10 * s, 3.2 * s, 0.28, 30 * s);
+    ctx.fillStyle = "#5a4036"; ctx.fillRect(-7 * s, -30 * s, 14 * s, 30 * s);
+    ctx.fillStyle = "#7a5a48"; ctx.fillRect(-5.5 * s, -29 * s, 9 * s, 29 * s);
+    for (let row = 0; row < 7; row++) {
+        const y = -28 + row * 4;
+        ctx.fillStyle = row % 2 ? "rgba(48,32,26,0.34)" : "rgba(255,225,190,0.12)";
+        ctx.fillRect(-5.5 * s, y * s, 9 * s, 1.1 * s);
+        ctx.fillStyle = "rgba(46,30,24,0.35)";
+        const offset = row % 2 ? 0 : 2.8;
+        ctx.fillRect((-2 + offset) * s, (y - 3.6) * s, 0.8 * s, 3.6 * s);
+    }
+    ctx.fillStyle = "#3a2c26"; ctx.fillRect(-8.5 * s, -32 * s, 17 * s, 3 * s);
+    ctx.fillStyle = "#171310"; ctx.fillRect(-5.8 * s, -32.4 * s, 11.6 * s, 1.2 * s);
+    ctx.fillStyle = "rgba(255,230,190,0.18)"; ctx.fillRect(-8.5 * s, -32 * s, 17 * s, 0.7 * s);
+    if (season === "winter") {
+        ctx.fillStyle = "#e6eff5"; ctx.fillRect(-8.5 * s, -33.2 * s, 17 * s, 1.4 * s);
+    }
+}
+
+function drawWagon(ctx, obj, s, season) {
+    if (!(obj.lift > 0)) shadowEllipse(ctx, 24 * s, 5 * s, 0.3, 26 * s);
+    // Колёса: тёмный обод, светлая ступица и спицы.
+    for (const x of [-14, 14]) {
+        ctx.fillStyle = "#2a211b";
+        ctx.beginPath(); ctx.arc(x * s, -7 * s, 7 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#6b4c30";
+        ctx.beginPath(); ctx.arc(x * s, -7 * s, 5.4 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "#3a2b20"; ctx.lineWidth = 1.1 * s;
+        for (let i = 0; i < 6; i++) {
+            const a = i * Math.PI / 3;
+            ctx.beginPath(); ctx.moveTo(x * s, -7 * s);
+            ctx.lineTo((x + Math.cos(a) * 5.1) * s, (-7 + Math.sin(a) * 5.1) * s); ctx.stroke();
+        }
+        ctx.fillStyle = "#a38252";
+        ctx.beginPath(); ctx.arc(x * s, -7 * s, 1.4 * s, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = "#4b3423";
+    ctx.beginPath(); ctx.moveTo(-23 * s, -20 * s); ctx.lineTo(18 * s, -20 * s);
+    ctx.lineTo(22 * s, -8 * s); ctx.lineTo(-20 * s, -8 * s); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#8a623b";
+    ctx.beginPath(); ctx.moveTo(-21 * s, -19 * s); ctx.lineTo(17 * s, -19 * s);
+    ctx.lineTo(19 * s, -10 * s); ctx.lineTo(-19 * s, -10 * s); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "rgba(48,32,20,0.55)"; ctx.lineWidth = 0.8 * s;
+    for (let x = -16; x <= 14; x += 5) {
+        ctx.beginPath(); ctx.moveTo(x * s, -18.5 * s); ctx.lineTo((x + 1) * s, -10.5 * s); ctx.stroke();
+    }
+    ctx.fillStyle = "#5a3d26";
+    ctx.fillRect(-22 * s, -23 * s, 41 * s, 2.4 * s);
+    ctx.fillRect(-22 * s, -13 * s, 41 * s, 2 * s);
+    ctx.fillStyle = "#3b2a1d";
+    ctx.fillRect(18 * s, -21 * s, 2.2 * s, 15 * s);
+    // Оглобля смотрит вправо, как в 3D-кадре (fit: "x").
+    ctx.strokeStyle = "#6b4a2e"; ctx.lineWidth = 1.8 * s; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(18 * s, -18 * s); ctx.lineTo(31 * s, -11 * s);
+    ctx.moveTo(18 * s, -12 * s); ctx.lineTo(31 * s, -7 * s); ctx.stroke();
+    ctx.fillStyle = "rgba(255,230,180,0.18)"; ctx.fillRect(-20 * s, -22.5 * s, 37 * s, 0.7 * s);
+    if (season === "winter") {
+        ctx.fillStyle = "#e6eff5"; ctx.fillRect(-22 * s, -24 * s, 41 * s, 1.4 * s);
+    }
+}
+
 export function paintProp(ctx, obj, time = 0, season = "spring") {
     const kind = obj.kind;
     const s = obj.size || 1;
@@ -3460,6 +3685,14 @@ export function paintProp(ctx, obj, time = 0, season = "spring") {
             }
             break;
         }
+
+        case "mushroom_patch": drawMushroomPatch(ctx, obj, s, season); break;
+        case "fence": drawFence(ctx, obj, s, season); break;
+        case "crate": drawCrate(ctx, obj, s, season); break;
+        case "hut_wall": drawHutWall(ctx, obj, s, season); break;
+        case "hut_roof": drawHutRoof(ctx, obj, s, season); break;
+        case "chimney": drawChimney(ctx, obj, s, season); break;
+        case "wagon": drawWagon(ctx, obj, s, season); break;
 
         case "campfire": {
             // Fire ring only; flames are drawn live by the renderer.
